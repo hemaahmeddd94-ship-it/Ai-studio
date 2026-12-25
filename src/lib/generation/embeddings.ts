@@ -1,32 +1,52 @@
-import { createOpenAI } from "@ai-sdk/openai";
+import {
+  createGoogleGenerativeAI,
+  type GoogleEmbeddingModelOptions,
+} from "@ai-sdk/google";
 import { embedMany } from "ai";
+import { withGoogleRateLimitBackoff } from "@/lib/generation/google-retry";
 
-export const embeddingModelId = "text-embedding-3-small";
+export const embeddingModelId = "gemini-embedding-001";
 export const embeddingDimensions = 1536;
 
-function getOpenAIEmbeddingModel() {
-  const apiKey = process.env.OPENAI_API_KEY;
+function getGeminiEmbeddingModel() {
+  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error("OPENAI_API_KEY is required for document search.");
+    throw new Error("GEMINI_API_KEY is required for document search.");
   }
-  return createOpenAI({ apiKey }).embedding(embeddingModelId);
+  return createGoogleGenerativeAI({ apiKey }).embedding(embeddingModelId);
 }
 
 export async function embedTexts(values: string[]) {
-  return embedMany({
-    model: getOpenAIEmbeddingModel(),
-    values,
-    maxParallelCalls: 2,
-    maxRetries: 1,
-  });
+  return withGoogleRateLimitBackoff(() =>
+    embedMany({
+      model: getGeminiEmbeddingModel(),
+      values,
+      maxParallelCalls: 1,
+      maxRetries: 0,
+      providerOptions: {
+        google: {
+          outputDimensionality: embeddingDimensions,
+          taskType: "RETRIEVAL_DOCUMENT",
+        } satisfies GoogleEmbeddingModelOptions,
+      },
+    }),
+  );
 }
 
 export async function embedQuestion(value: string) {
-  const result = await embedMany({
-    model: getOpenAIEmbeddingModel(),
-    values: [value],
-    maxRetries: 1,
-  });
+  const result = await withGoogleRateLimitBackoff(() =>
+    embedMany({
+      model: getGeminiEmbeddingModel(),
+      values: [value],
+      maxRetries: 0,
+      providerOptions: {
+        google: {
+          outputDimensionality: embeddingDimensions,
+          taskType: "RETRIEVAL_QUERY",
+        } satisfies GoogleEmbeddingModelOptions,
+      },
+    }),
+  );
   const embedding = result.embeddings[0];
   if (!embedding) {
     throw new Error("The embedding provider returned no vector.");

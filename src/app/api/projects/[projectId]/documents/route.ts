@@ -6,7 +6,11 @@ import {
   chunkDocument,
   maximumDocumentCharacters,
 } from "@/lib/documents";
-import { embedTexts } from "@/lib/generation/embeddings";
+import {
+  embedTexts,
+  embeddingModelId,
+} from "@/lib/generation/embeddings";
+import { GoogleRateLimitError } from "@/lib/generation/google-retry";
 import { withUserContext } from "@/lib/db";
 import { reserveGeneration, settleGeneration } from "@/lib/usage";
 import {
@@ -161,7 +165,7 @@ export async function POST(request: Request, context: RouteContext) {
   try {
     reservation = await reserveGeneration(
       user.id,
-      "text-embedding-3-small",
+      embeddingModelId,
       { maximumPromptTokens: 50_000, maximumOutputTokens: 0 },
     );
   } catch (error) {
@@ -179,7 +183,9 @@ export async function POST(request: Request, context: RouteContext) {
         error:
           reservation.reason === "user_quota"
             ? "You have reached this month's 30 AI requests."
-            : "AI Studio has reached its daily generation budget.",
+            : reservation.reason === "failed_attempt_limit"
+              ? "Too many unsuccessful or in-progress AI requests this month. Please wait before trying again."
+              : "AI Studio has reached its daily generation budget.",
       },
       { status: 429 },
     );
@@ -210,6 +216,7 @@ export async function POST(request: Request, context: RouteContext) {
             content: chunk.content,
             sourceStart: chunk.start,
             sourceEnd: chunk.end,
+            embeddingModel: embeddingModelId,
             embedding: embeddings[index]!,
           })),
         );
@@ -233,6 +240,7 @@ export async function POST(request: Request, context: RouteContext) {
     );
   } catch (error) {
     console.error("Document embedding or storage failed.", error);
+    const rateLimited = error instanceof GoogleRateLimitError;
     try {
       await settleGeneration({
         userId: user.id,
@@ -240,14 +248,22 @@ export async function POST(request: Request, context: RouteContext) {
         day: reservation.day,
         reservedCostUsd: reservation.reservedCostUsd,
         status: "failed",
+        releaseReservation: rateLimited,
       });
       await markDocumentFailed(user.id, document.id);
     } catch (settlementError) {
       console.error("Failed to settle document-indexing reservation.", settlementError);
     }
     return NextResponse.json(
-      { error: "The document could not be indexed. Remove it and try again." },
-      { status: 502 },
+      {
+        error: rateLimited
+          ? "Gemini is temporarily rate-limited. Please wait a minute and try again."
+          : "The document could not be indexed. Remove it and try again.",
+      },
+      {
+        status: rateLimited ? 429 : 502,
+        ...(rateLimited ? { headers: { "Retry-After": "60" } } : {}),
+      },
     );
   }
 }

@@ -261,6 +261,7 @@ export const documentChunks = pgTable(
     content: text("content").notNull(),
     sourceStart: integer("source_start").notNull(),
     sourceEnd: integer("source_end").notNull(),
+    embeddingModel: text("embedding_model").notNull().default("legacy"),
     embedding: vector("embedding", { dimensions: 1536 }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

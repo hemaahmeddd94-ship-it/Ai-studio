@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - feat/gemini-free-tier-provider
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg17
+        env:
+          POSTGRES_DB: ai_studio
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ai_studio"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://ai_studio_app:ci-runtime-password@localhost:5432/ai_studio
+      MIGRATION_DATABASE_URL: postgres://postgres:ci-postgres-password@localhost:5432/ai_studio
+      BETTER_AUTH_SECRET: ci-only-secret-that-is-at-least-32-characters
+      BETTER_AUTH_URL: http://localhost:3000
+      AI_GLOBAL_DAILY_BUDGET_USD: "100"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Create restricted runtime database role
+        run: |
+          psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE ai_studio_app LOGIN PASSWORD 'ci-runtime-password';
+          GRANT CONNECT ON DATABASE ai_studio TO ai_studio_app;
+          GRANT USAGE ON SCHEMA public TO ai_studio_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ai_studio_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO ai_studio_app;
+          SQL
+      - name: Apply database migrations
+        run: npm run db:migrate
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Test with mocked Gemini services
+        run: npm test
+      - name: Verify database row-level security
+        run: npm run test:db
+      - name: Build production application
+        run: npm run build
