@@ -1,6 +1,7 @@
 "use client";
 
 import type { ComponentType, FormEvent } from "react";
+import { Fragment } from "react";
 import { useState } from "react";
 import type { AppField, AppRecord, AppSpec } from "@/lib/app-spec";
 
@@ -14,9 +15,14 @@ type RendererProps = {
   spec: AppSpec;
   records: SavedRecord[];
   projectId?: string;
+  version?: number;
   readOnly: boolean;
   saving: boolean;
   onSave: (data: AppRecord) => Promise<void>;
+  onUpdate?: (recordId: string, data: AppRecord) => Promise<void>;
+  onDelete?: (recordId: string) => Promise<void>;
+  initialData?: AppRecord;
+  onCancel?: () => void;
 };
 
 type AssistantResponse = {
@@ -29,44 +35,129 @@ type AssistantResponse = {
     start: number;
     end: number;
   }>;
+  recordCitations: Array<{
+    sourceNumber: number;
+    recordId: string;
+    label: string;
+    excerpt: string;
+  }>;
 };
 
-function RecordsTable({ spec, records }: RendererProps) {
+function RecordsTable({
+  spec,
+  records,
+  readOnly,
+  saving,
+  onUpdate,
+  onDelete,
+}: RendererProps) {
+  const [editingId, setEditingId] = useState("");
+  const [error, setError] = useState("");
+
   return (
-    <div className="records-table-wrap">
-      <table className="records-table">
-        <thead>
-          <tr>
-            {spec.collection.fields.map((field) => (
-              <th key={field.key} scope="col">
-                {field.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {records.map((record) => (
-            <tr key={record.id}>
-              {spec.collection.fields.map((field) => (
-                <td key={field.key}>
-                  {formatValue(field, record.data[field.key])}
-                </td>
-              ))}
-            </tr>
-          ))}
-          {records.length === 0 && (
+    <>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="records-table-wrap">
+        <table className="records-table">
+          <thead>
             <tr>
-              <td
-                className="records-empty"
-                colSpan={spec.collection.fields.length}
-              >
-                No records yet. Add the first one with the form.
-              </td>
+              {spec.collection.fields.map((field) => (
+                <th key={field.key} scope="col">
+                  {field.label}
+                </th>
+              ))}
+              {!readOnly && <th scope="col">Actions</th>}
             </tr>
-          )}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {records.map((record) => (
+              <Fragment key={record.id}>
+                <tr>
+                  {spec.collection.fields.map((field) => (
+                    <td key={field.key}>
+                      {formatValue(field, record.data[field.key])}
+                    </td>
+                  ))}
+                  {!readOnly && (
+                    <td>
+                      <div className="record-actions">
+                        <button
+                          className="document-remove"
+                          disabled={saving}
+                          onClick={() => {
+                            setError("");
+                            setEditingId(editingId === record.id ? "" : record.id);
+                          }}
+                          type="button"
+                        >
+                          {editingId === record.id ? "Cancel" : "Edit"}
+                        </button>
+                        <button
+                          className="document-remove"
+                          disabled={saving}
+                          onClick={() => {
+                            if (!window.confirm("Delete this record permanently?")) {
+                              return;
+                            }
+                            setError("");
+                            void onDelete?.(record.id).catch((deleteError: unknown) => {
+                              setError(
+                                deleteError instanceof Error
+                                  ? deleteError.message
+                                  : "The record could not be deleted.",
+                              );
+                            });
+                          }}
+                          type="button"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  )}
+                </tr>
+                {editingId === record.id && (
+                  <tr>
+                    <td colSpan={spec.collection.fields.length + 1}>
+                      <RecordForm
+                        key={record.id}
+                        spec={spec}
+                        records={records}
+                        readOnly={false}
+                        saving={saving}
+                        initialData={record.data}
+                        onSave={async (data) => {
+                          if (!onUpdate) {
+                            throw new Error("Record editing is unavailable.");
+                          }
+                          await onUpdate(record.id, data);
+                          setEditingId("");
+                        }}
+                        onCancel={() => setEditingId("")}
+                      />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            ))}
+            {records.length === 0 && (
+              <tr>
+                <td
+                  className="records-empty"
+                  colSpan={spec.collection.fields.length + (readOnly ? 0 : 1)}
+                >
+                  No records yet. Add the first one with the form.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -75,6 +166,8 @@ function RecordForm({
   readOnly,
   saving,
   onSave,
+  initialData,
+  onCancel,
 }: RendererProps) {
   const [error, setError] = useState("");
 
@@ -114,8 +207,14 @@ function RecordForm({
     <form className="record-form" onSubmit={submit}>
       <div className="form-heading">
         <div>
-          <p className="eyebrow">ADD TO YOUR WORKSPACE</p>
-          <h3>New {spec.collection.singular.toLowerCase()}</h3>
+          <p className="eyebrow">
+            {initialData ? "EDIT YOUR RECORD" : "ADD TO YOUR WORKSPACE"}
+          </p>
+          <h3>
+            {initialData
+              ? `Edit ${spec.collection.singular.toLowerCase()}`
+              : `New ${spec.collection.singular.toLowerCase()}`}
+          </h3>
         </div>
         <span className="form-icon" aria-hidden="true">
           +
@@ -128,7 +227,11 @@ function RecordForm({
               {field.label}
               {field.required && <span className="required-mark"> *</span>}
             </span>
-            <FieldInput field={field} disabled={readOnly || saving} />
+            <FieldInput
+              field={field}
+              disabled={readOnly || saving}
+              initialValue={initialData?.[field.key]}
+            />
           </label>
         ))}
       </div>
@@ -136,6 +239,16 @@ function RecordForm({
         <p className="form-error" role="alert">
           {error}
         </p>
+      )}
+      {initialData && onCancel && (
+        <button
+          className="button button-outline form-submit"
+          disabled={saving}
+          onClick={onCancel}
+          type="button"
+        >
+          Cancel
+        </button>
       )}
       {readOnly ? (
         <a className="button button-dark form-submit" href="/login">
@@ -147,7 +260,13 @@ function RecordForm({
           disabled={saving}
           type="submit"
         >
-          {saving ? "Saving…" : "Save record"}
+          {saving
+            ? initialData
+              ? "Updating…"
+              : "Saving…"
+            : initialData
+              ? "Update record"
+              : "Save record"}
           {!saving && <span aria-hidden="true">↗</span>}
         </button>
       )}
@@ -161,11 +280,17 @@ function RecordForm({
 function FieldInput({
   field,
   disabled,
+  initialValue,
 }: {
   field: AppField;
   disabled: boolean;
+  initialValue?: AppRecord[string];
 }) {
   const inputId = `record-${field.key}`;
+  const defaultValue =
+    initialValue === null || initialValue === undefined
+      ? ""
+      : String(initialValue);
 
   if (field.type === "status") {
     return (
@@ -175,7 +300,7 @@ function FieldInput({
         id={inputId}
         name={field.key}
         required={field.required}
-        defaultValue=""
+        defaultValue={defaultValue}
       >
         <option value="" disabled>
           Choose a status
@@ -197,7 +322,7 @@ function FieldInput({
         id={inputId}
         name={field.key}
         required={field.required}
-        defaultValue=""
+        defaultValue={defaultValue}
       >
         <option value="" disabled>
           Choose yes or no
@@ -215,6 +340,7 @@ function FieldInput({
       id={inputId}
       name={field.key}
       required={field.required}
+      defaultValue={defaultValue}
       type={
         field.type === "number"
           ? "number"
@@ -315,20 +441,20 @@ function AssistantPanel({
       </div>
       <p className="assistant-copy">
         {projectId
-          ? "Answers use your uploaded documents and include source citations."
+          ? "Answers can use your saved records and uploaded documents, with source citations."
           : spec.assistantInstructions}
       </p>
       {projectId ? (
         <>
           <form className="assistant-question-form" onSubmit={submitQuestion}>
             <label className="sr-only" htmlFor={`assistant-question-${projectId}`}>
-              Ask a question about your documents
+              Ask a question about your records or documents
             </label>
             <textarea
               id={`assistant-question-${projectId}`}
               maxLength={2000}
               onChange={(event) => setQuestion(event.target.value)}
-              placeholder="Ask about your documents…"
+              placeholder="Ask about your records or documents…"
               value={question}
             />
             <button
@@ -353,7 +479,8 @@ function AssistantPanel({
           {answer && (
             <div className="assistant-answer">
               <p>{answer.answer}</p>
-              {answer.citations.length > 0 && (
+              {(answer.citations.length > 0 ||
+                answer.recordCitations.length > 0) && (
                 <div className="citation-list" aria-label="Sources">
                   {answer.citations.map((citation) => (
                     <details
@@ -370,13 +497,25 @@ function AssistantPanel({
                       <blockquote>{citation.excerpt}</blockquote>
                     </details>
                   ))}
+                  {answer.recordCitations.map((citation) => (
+                    <details
+                      className="citation-item"
+                      key={`${citation.recordId}-${citation.sourceNumber}`}
+                    >
+                      <summary>
+                        <span>[{citation.sourceNumber}]</span>
+                        Saved record · {citation.label}
+                      </summary>
+                      <blockquote>{citation.excerpt}</blockquote>
+                    </details>
+                  ))}
                 </div>
               )}
             </div>
           )}
           <p className="assistant-note">
-            Responses use only retrieved text. Verify important details against
-            the source.
+            Responses use only retrieved data. Verify important details against
+            the cited records or source documents.
           </p>
         </>
       ) : (
@@ -417,9 +556,12 @@ export function AppRenderer({
   spec,
   records,
   projectId,
+  version = 1,
   readOnly,
   saving,
   onSave,
+  onUpdate,
+  onDelete,
 }: RendererProps) {
   const statusField = spec.collection.fields.find(
     (field) => field.type === "status",
@@ -446,7 +588,7 @@ export function AppRenderer({
         <div className="generated-topbar-meta">
           <span className="published-dot" />
           <span>{readOnly ? "Guest preview" : "Private workspace"}</span>
-          <span className="version-pill">v1</span>
+          <span className="version-pill">v{version}</span>
         </div>
       </div>
 
@@ -475,7 +617,7 @@ export function AppRenderer({
           </div>
           <div className="stat-card stat-card-accent">
             <span className="stat-label">Live specification</span>
-            <strong>v01</strong>
+            <strong>v{version.toString().padStart(2, "0")}</strong>
             <span className="stat-caption">validated AppSpec</span>
           </div>
         </div>
@@ -492,6 +634,8 @@ export function AppRenderer({
                     readOnly={readOnly}
                     saving={saving}
                     onSave={onSave}
+                    onUpdate={onUpdate}
+                    onDelete={onDelete}
                   />
                 </div>
               );

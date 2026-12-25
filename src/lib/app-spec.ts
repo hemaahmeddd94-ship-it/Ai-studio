@@ -86,6 +86,12 @@ export const GenerationRequestSchema = z
   })
   .strict();
 
+export const RefinementRequestSchema = z
+  .object({
+    prompt: z.string().trim().min(8).max(1200),
+  })
+  .strict();
+
 export function createRecordSchema(spec: AppSpec) {
   const fields = Object.fromEntries(
     spec.collection.fields.map((field) => {
@@ -118,6 +124,50 @@ export function createRecordSchema(spec: AppSpec) {
     .object(fields)
     .strict()
     .transform((record) => record as AppRecord);
+}
+
+export function checkAppSpecCompatibility(
+  previous: AppSpec,
+  next: AppSpec,
+  records: AppRecord[],
+) {
+  const problems: string[] = [];
+  const nextFields = new Map(
+    next.collection.fields.map((field) => [field.key, field]),
+  );
+
+  for (const field of previous.collection.fields) {
+    const replacement = nextFields.get(field.key);
+    if (!replacement) {
+      problems.push(`Keep the existing "${field.label}" field.`);
+      continue;
+    }
+    if (replacement.type !== field.type) {
+      problems.push(
+        `"${field.label}" cannot change from ${field.type} to ${replacement.type}.`,
+      );
+      continue;
+    }
+    if (
+      field.type === "status" &&
+      replacement.type === "status" &&
+      field.options.some((option) => !replacement.options.includes(option))
+    ) {
+      problems.push(`Keep every existing option for "${field.label}".`);
+    }
+  }
+
+  const recordSchema = createRecordSchema(next);
+  for (const [index, record] of records.entries()) {
+    if (!recordSchema.safeParse(record).success) {
+      problems.push(
+        `Saved ${previous.collection.singular} ${index + 1} would not satisfy the proposed fields.`,
+      );
+      break;
+    }
+  }
+
+  return { compatible: problems.length === 0, problems };
 }
 
 export const demoAppSpec: AppSpec = {

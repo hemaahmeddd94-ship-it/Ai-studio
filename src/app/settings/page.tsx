@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { McpTokenManager } from "@/components/McpTokenManager";
 import { UsageOverview } from "@/components/UsageOverview";
+import { AccountSettings } from "@/components/AccountSettings";
 
 export default function SettingsPage() {
   return (
@@ -37,6 +38,7 @@ export default function SettingsPage() {
           </div>
           <UsageOverview />
         </section>
+        <AccountSettings />
         <McpTokenManager />
       </div>
       <footer className="auth-footer">

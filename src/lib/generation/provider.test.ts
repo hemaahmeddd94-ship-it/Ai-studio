@@ -51,6 +51,28 @@ describe("Gemini AppSpec provider", () => {
     ).rejects.toThrow();
   });
 
+  it("uses a bounded refinement prompt and returns a validated candidate", async () => {
+    generateTextMock.mockResolvedValue({
+      output: demoAppSpec,
+      usage: { inputTokens: 63, outputTokens: 81 },
+    });
+    const provider = new GeminiProvider("test-key", "gemini-3.1-flash-lite");
+
+    await expect(
+      provider.refine(demoAppSpec, "Add a notes field to each renewal"),
+    ).resolves.toEqual({
+      spec: demoAppSpec,
+      promptTokens: 63,
+      completionTokens: 81,
+    });
+    expect(generateTextMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        maxRetries: 0,
+        prompt: expect.stringContaining("Current AppSpec:"),
+      }),
+    );
+  });
+
   it("defaults to the requested model and reads GEMINI_API_KEY", () => {
     vi.stubEnv("GEMINI_API_KEY", "test-key");
     vi.stubEnv("GEMINI_MODEL", "");

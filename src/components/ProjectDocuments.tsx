@@ -7,7 +7,8 @@ type DocumentItem = {
   filename: string;
   chunkCount: number;
   status: string;
-  createdAt: string;
+  createdAt?: string;
+  canRetry?: boolean;
 };
 
 export function ProjectDocuments({ projectId }: { projectId: string }) {
@@ -81,10 +82,15 @@ export function ProjectDocuments({ projectId }: { projectId: string }) {
         document?: DocumentItem;
         error?: string;
       };
+      if (body.document) {
+        setItems((current) => [
+          body.document!,
+          ...current.filter((item) => item.id !== body.document!.id),
+        ]);
+      }
       if (!response.ok || !body.document) {
         throw new Error(body.error ?? "The document could not be indexed.");
       }
-      setItems((current) => [body.document!, ...current]);
       setMessage(
         `${body.document.filename} indexed in ${body.document.chunkCount} source passages.`,
       );
@@ -117,6 +123,52 @@ export function ProjectDocuments({ projectId }: { projectId: string }) {
         removeError instanceof Error
           ? removeError.message
           : "The document could not be removed.",
+      );
+    }
+  }
+
+  async function retry(documentId: string) {
+    setError("");
+    setMessage("");
+    setItems((current) =>
+      current.map((item) =>
+        item.id === documentId ? { ...item, status: "processing" } : item,
+      ),
+    );
+    try {
+      const response = await fetch(
+        `/api/projects/${projectId}/documents/${documentId}/retry`,
+        { method: "POST" },
+      );
+      const body = (await response.json()) as {
+        document?: DocumentItem;
+        error?: string;
+      };
+      if (body.document) {
+        setItems((current) =>
+          current.map((item) =>
+            item.id === documentId ? body.document! : item,
+          ),
+        );
+      }
+      if (!response.ok || !body.document) {
+        throw new Error(body.error ?? "The document could not be re-indexed.");
+      }
+      setMessage(
+        `${body.document.filename} indexed in ${body.document.chunkCount} source passages.`,
+      );
+    } catch (retryError) {
+      setItems((current) =>
+        current.map((item) =>
+          item.id === documentId && item.status === "processing"
+            ? { ...item, status: "failed" }
+            : item,
+        ),
+      );
+      setError(
+        retryError instanceof Error
+          ? retryError.message
+          : "The document could not be re-indexed.",
       );
     }
   }
@@ -161,12 +213,24 @@ export function ProjectDocuments({ projectId }: { projectId: string }) {
                     ? `${item.chunkCount} cited passages`
                     : item.status === "processing"
                       ? "Indexing"
-                      : "Indexing failed · remove and retry"}
+                      : item.canRetry === false
+                        ? "Indexing failed · remove and upload again"
+                        : "Indexing failed · retry or remove"}
                 </small>
               </span>
+              {item.status === "failed" && item.canRetry !== false && (
+                <button
+                  className="document-remove"
+                  onClick={() => void retry(item.id)}
+                  type="button"
+                >
+                  Retry
+                </button>
+              )}
               <button
                 aria-label={`Remove ${item.filename}`}
                 className="document-remove"
+                disabled={item.status === "processing"}
                 onClick={() => void remove(item.id)}
                 type="button"
               >

@@ -19,9 +19,20 @@ type Project = {
   version: number;
   spec: AppSpec;
   records: SavedRecord[];
+  versionHistory?: Array<{
+    version: number;
+    title: string;
+    createdAt: string;
+  }>;
 };
 
 type ProjectSummary = Pick<Project, "id" | "name">;
+type RefinementPreview = {
+  spec: AppSpec;
+  expectedVersion: number;
+  compatible: boolean;
+  problems: string[];
+};
 
 const examples = [
   "A CRM for tracking customer renewals and at-risk accounts",
@@ -145,6 +156,10 @@ export function StudioWorkspace() {
   const [demoError, setDemoError] = useState("");
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [refinementPrompt, setRefinementPrompt] = useState("");
+  const [refinementPreview, setRefinementPreview] =
+    useState<RefinementPreview | null>(null);
+  const [refining, setRefining] = useState(false);
   const [message, setMessage] = useState("");
   const [language, setLanguage] = useState<"en" | "ar">("en");
   const t = copy[language];
@@ -304,11 +319,140 @@ export function StudioWorkspace() {
       if (!response.ok || !body.record) {
         throw new Error(body.error ?? "The record could not be saved.");
       }
-
       setProject((current) =>
         current
           ? { ...current, records: [body.record!, ...current.records] }
           : current,
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function updateRecord(recordId: string, data: AppRecord) {
+    if (!project) {
+      throw new Error("Open an app before editing records.");
+    }
+    setSaving(true);
+    try {
+      const response = await fetch(
+        `/api/projects/${project.id}/records/${recordId}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(data),
+        },
+      );
+      const body = (await response.json()) as {
+        error?: string;
+        record?: SavedRecord;
+      };
+      if (!response.ok || !body.record) {
+        throw new Error(body.error ?? "The record could not be updated.");
+      }
+      setProject((current) =>
+        current
+          ? {
+              ...current,
+              records: current.records.map((record) =>
+                record.id === recordId ? body.record! : record,
+              ),
+            }
+          : current,
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteRecord(recordId: string) {
+    if (!project) {
+      throw new Error("Open an app before deleting records.");
+    }
+    setSaving(true);
+    try {
+      const response = await fetch(
+        `/api/projects/${project.id}/records/${recordId}`,
+        {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ confirm: true }),
+        },
+      );
+      if (!response.ok) {
+        const body = (await response.json()) as { error?: string };
+        throw new Error(body.error ?? "The record could not be deleted.");
+      }
+      setProject((current) =>
+        current
+          ? {
+              ...current,
+              records: current.records.filter((record) => record.id !== recordId),
+            }
+          : current,
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function previewRefinement(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!project) {
+      return;
+    }
+    setRefining(true);
+    setMessage("");
+    setRefinementPreview(null);
+    try {
+      const response = await fetch(`/api/projects/${project.id}/refine`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ prompt: refinementPrompt }),
+      });
+      const body = (await response.json()) as RefinementPreview & {
+        error?: string;
+      };
+      if (!response.ok || !body.spec) {
+        throw new Error(body.error ?? "The app could not be refined.");
+      }
+      setRefinementPreview(body);
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "The app could not be refined.",
+      );
+    } finally {
+      setRefining(false);
+    }
+  }
+
+  async function saveRefinement() {
+    if (!project || !refinementPreview?.compatible) {
+      return;
+    }
+    if (!window.confirm("Save this preview as a new immutable app version?")) {
+      return;
+    }
+    setSaving(true);
+    try {
+      const response = await fetch(`/api/projects/${project.id}/refine`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          spec: refinementPreview.spec,
+          expectedVersion: refinementPreview.expectedVersion,
+        }),
+      });
+      const body = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        throw new Error(body.error ?? "The new version could not be saved.");
+      }
+      setRefinementPreview(null);
+      setRefinementPrompt("");
+      await loadSavedProject(project.id);
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "The new version could not be saved.",
       );
     } finally {
       setSaving(false);
@@ -635,9 +779,106 @@ export function StudioWorkspace() {
                   + New app
                 </button>
               </div>
+              {project.id !== "60b2407e-7817-475e-82cb-77b6a928414c" && (
+                <section className="refinement-panel" aria-labelledby="refine-heading">
+                  <div className="settings-section-heading">
+                    <span className="settings-icon" aria-hidden="true">✳</span>
+                    <div>
+                      <p className="eyebrow">APP REFINEMENT</p>
+                      <h2 id="refine-heading">Improve this app</h2>
+                    </div>
+                  </div>
+                  <p>Preview an AI-proposed change. Nothing is saved until you confirm a compatible version.</p>
+                  <form className="assistant-question-form" onSubmit={previewRefinement}>
+                    <label className="sr-only" htmlFor="refinement-prompt">
+                      Describe the change you want
+                    </label>
+                    <textarea
+                      id="refinement-prompt"
+                      maxLength={1200}
+                      minLength={8}
+                      onChange={(event) => setRefinementPrompt(event.target.value)}
+                      placeholder="Add a notes field and explain how records should be reviewed…"
+                      value={refinementPrompt}
+                    />
+                    <button
+                      className="button button-primary"
+                      disabled={refining || refinementPrompt.trim().length < 8}
+                      type="submit"
+                    >
+                      {refining ? "Preparing preview…" : "Preview change"}
+                    </button>
+                  </form>
+                  {refinementPreview && (
+                    <div className="refinement-preview">
+                      <p className="eyebrow">
+                        {refinementPreview.compatible
+                          ? "COMPATIBILITY CHECK PASSED"
+                          : "SAVED DATA WOULD BE INCOMPATIBLE"}
+                      </p>
+                      <h3>{refinementPreview.spec.title}</h3>
+                      <p>{refinementPreview.spec.description}</p>
+                      <ul>
+                        {refinementPreview.spec.collection.fields.map((field) => (
+                          <li key={field.key}>
+                            <strong>{field.label}</strong> · {field.type}
+                            {field.required ? " · required" : " · optional"}
+                          </li>
+                        ))}
+                      </ul>
+                      {refinementPreview.problems.length > 0 && (
+                        <ul className="form-error" role="alert">
+                          {refinementPreview.problems.map((problem) => (
+                            <li key={problem}>{problem}</li>
+                          ))}
+                        </ul>
+                      )}
+                      <div className="record-actions">
+                        <button
+                          className="button button-outline"
+                          onClick={() => setRefinementPreview(null)}
+                          type="button"
+                        >
+                          Discard preview
+                        </button>
+                        <button
+                          className="button button-primary"
+                          disabled={!refinementPreview.compatible || saving}
+                          onClick={() => void saveRefinement()}
+                          type="button"
+                        >
+                          Save as version {project.version + 1}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {message && <p className="form-error" role="alert">{message}</p>}
+                  <div className="version-history">
+                    <h3>Version history</h3>
+                    <ol>
+                      {(project.versionHistory ?? [{
+                        version: project.version,
+                        title: project.spec.title,
+                        createdAt: "",
+                      }]).map((version) => (
+                        <li key={version.version}>
+                          <strong>v{version.version}</strong>
+                          <span>{version.title}</span>
+                          {version.createdAt && (
+                            <time dateTime={version.createdAt}>
+                              {new Date(version.createdAt).toLocaleString()}
+                            </time>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                </section>
+              )}
               <AppRenderer
                 spec={project.spec}
                 records={project.records}
+                version={project.version}
                 projectId={project.id}
                 readOnly={project.id === "60b2407e-7817-475e-82cb-77b6a928414c"}
                 saving={saving}
@@ -654,6 +895,8 @@ export function StudioWorkspace() {
                     setProject(body.project);
                   }
                 }}
+                onUpdate={updateRecord}
+                onDelete={deleteRecord}
               />
               <ProjectDocuments projectId={project.id} />
             </section>

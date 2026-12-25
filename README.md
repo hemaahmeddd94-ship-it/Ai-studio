@@ -9,15 +9,16 @@ Built by **Ibrahim Ahmed Ibrahim Eissa** · [GitHub](https://github.com/IbrahimA
 - English UI with an Arabic/RTL home-screen toggle, responsive layout, light/dark themes, prompt examples, and a read-only guest demo.
 - Email/password accounts and private projects.
 - Google Gemini behind an `AppSpecProvider` interface. Structured model output is validated before it can be saved.
-- Version 1 project specs and validated, PostgreSQL-backed records.
+- App refinement previews, schema-compatibility checks, immutable version history, and validated PostgreSQL-backed records.
+- Record create/edit/delete with active-AppSpec validation and explicit delete confirmation.
 - PostgreSQL row-level security on user-owned projects, versions, records, documents, actions, usage, and MCP credentials.
 - Monthly per-account request quotas, a cap on repeated failed attempts, and a serialized global daily **estimated-cost** budget.
 - An allowlisted table/form component registry. No model-generated source code or SQL.
-- Text/Markdown ingestion, pgvector retrieval, and assistant answers with quoted source passages and source offsets.
+- Retryable text/Markdown ingestion, pgvector retrieval, and assistant answers attributed to saved records and quoted source passages.
 - MCP tools/resources with one-time bearer credentials, record proposals, approval inbox, and audit history.
 - A deterministic 20-case app-spec evaluation suite.
 
-Public sharing, role/organization management, MCP Apps, voice/image input, and billing are not implemented. The in-app assistant only answers from uploaded documents; record data is not sent to the model as chat context.
+Public sharing, role/organization management, MCP Apps, voice/image input, PDF ingestion, and billing are not implemented.
 
 ## Run locally
 
@@ -35,7 +36,7 @@ Requirements: Node.js 20.9 or newer, npm, Docker (or PostgreSQL 17 with the `vec
    docker compose up -d db
    ```
 
-3. Copy `.env.example` to `.env.local`. Generate a new Better Auth secret with `openssl rand -base64 32`, and set `GEMINI_API_KEY` using a Google AI Studio free-tier key. The default generation model is `gemini-3.1-flash-lite`; override it with `GEMINI_MODEL` if needed.
+3. Copy `.env.example` to `.env.local`. Generate a new Better Auth secret with `openssl rand -base64 32`, set `GEMINI_API_KEY` using a Google AI Studio key, and configure `RESEND_API_KEY` and a verified `EMAIL_FROM` for account email flows. The default generation model is `gemini-3.1-flash-lite`; override it with `GEMINI_MODEL` if needed.
 
 4. Apply the schema using the migration-only database role, then load the read-only guest demo using the restricted application role:
 
@@ -56,7 +57,7 @@ Open [http://localhost:3000](http://localhost:3000). Create an account to genera
 
 ## Environment
 
-See [.env.example](./.env.example). `DATABASE_URL`, `BETTER_AUTH_SECRET`, and `BETTER_AUTH_URL` are required for database and account operations. `MIGRATION_DATABASE_URL` is required by schema migration and document re-embedding jobs. `GEMINI_API_KEY` is required for app generation, document embeddings, and RAG answers. New document vectors use `gemini-embedding-001` with 1,536 dimensions to match pgvector.
+See [.env.example](./.env.example). `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, and `GEMINI_API_KEY` are required for account and AI flows. `MIGRATION_DATABASE_URL` is required by schema migration and document re-embedding jobs. New document vectors use `gemini-embedding-001` with 1,536 dimensions to match pgvector.
 
 The configured Gemini models have a free tier, subject to Google's model and rate limits. Free-tier prompts and responses may be used by Google to improve its products; do not send confidential business data unless that use is acceptable. The app does not enable a paid Google plan or billing. Cost estimates use the published standard token rates as a conservative guard, even while calls fit within free-tier allocations; configure the `AI_*_COST_PER_MILLION` variables if rates change. There is no billing integration.
 
@@ -84,9 +85,9 @@ PostgreSQL RLS is applied to user-owned application data. API queries set a tran
 
 - The guest app is seeded in Postgres and cannot be modified.
 - Arabic localization currently covers the home screen; app and account flows remain in English.
-- Account creation is email/password without email verification or password reset delivery; configure a trusted email service before production.
-- Sharing/public publishing and version editing are not exposed yet. Generated project specs currently start at v1.
-- The assistant uses only retrieved document chunks; it does not treat prompts or documents as authorization and does not directly mutate records.
+- Account email flows use Resend and require a verified sender/key in each deployment.
+- Sharing/public publishing and version rollback are not exposed. Generated project specs start at v1; refinements append immutable versions.
+- The assistant retrieves relevant saved records and document passages. It does not treat prompts, records, or documents as authorization and does not mutate records.
 - MCP credentials are account-wide and scoped to read app/record data plus proposing records for human review. Revoke credentials you no longer need.
 - `npm run evals` performs 20 live Gemini requests. It requires the database and `GEMINI_API_KEY` and consumes free-tier request quota.
 - Quotas are enforced server-side per account and globally by a daily estimated-cost reservation. The estimate is only as accurate as the selected model's configured token rates and is not a hard limit on a provider's billed amount.

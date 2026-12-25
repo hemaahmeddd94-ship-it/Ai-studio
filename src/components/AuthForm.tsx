@@ -8,15 +8,19 @@ import { authClient } from "@/lib/auth-client";
 export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
   const router = useRouter();
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [email, setEmail] = useState("");
   const [pending, setPending] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    setSuccess("");
     setPending(true);
 
     const values = new FormData(event.currentTarget);
     const email = String(values.get("email") ?? "").trim();
+    setEmail(email);
     const password = String(values.get("password") ?? "");
 
     try {
@@ -31,6 +35,8 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
           setError(result.error.message ?? "Your account could not be created.");
           return;
         }
+        setSuccess("Your account is ready. Check your email to verify it before signing in.");
+        return;
       } else {
         const result = await authClient.signIn.email({ email, password });
         if (result.error) {
@@ -46,6 +52,30 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
         authError instanceof Error
           ? authError.message
           : "Authentication is temporarily unavailable.",
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function resendVerification() {
+    setError("");
+    setSuccess("");
+    setPending(true);
+    try {
+      const result = await authClient.sendVerificationEmail({
+        email,
+        callbackURL: "/",
+      });
+      if (result.error) {
+        throw new Error(result.error.message ?? "A verification email could not be sent.");
+      }
+      setSuccess("If that address needs verification, a new link has been sent.");
+    } catch (authError) {
+      setError(
+        authError instanceof Error
+          ? authError.message
+          : "A verification email could not be sent.",
       );
     } finally {
       setPending(false);
@@ -100,6 +130,7 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
               className="field-input"
               maxLength={254}
               name="email"
+              onChange={(event) => setEmail(event.target.value)}
               placeholder="you@company.com"
               required
               type="email"
@@ -118,6 +149,7 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
             />
           </label>
           {error && <p className="auth-error" role="alert">{error}</p>}
+          {success && <p className="auth-success" role="status">{success}</p>}
           <button className="button button-primary auth-submit" disabled={pending}>
             {pending
               ? "One moment…"
@@ -127,6 +159,19 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
             {!pending && <span aria-hidden="true">↗</span>}
           </button>
         </form>
+        {!isSignUp && (
+          <div className="auth-extra-actions">
+            <Link href="/forgot-password">Forgot your password?</Link>
+            <button
+              className="text-button"
+              disabled={pending || !email}
+              onClick={() => void resendVerification()}
+              type="button"
+            >
+              Resend verification email
+            </button>
+          </div>
+        )}
         <p className="auth-switch">
           {isSignUp ? "Already have an account?" : "New to AI Studio?"}{" "}
           <Link href={isSignUp ? "/login" : "/signup"}>

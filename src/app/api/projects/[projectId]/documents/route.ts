@@ -2,22 +2,14 @@ import { eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth-session";
-import {
-  chunkDocument,
-  maximumDocumentCharacters,
-} from "@/lib/documents";
-import {
-  embedTexts,
-  embeddingModelId,
-} from "@/lib/generation/embeddings";
-import { GoogleRateLimitError } from "@/lib/generation/google-retry";
+import { maximumDocumentCharacters, chunkDocument } from "@/lib/documents";
 import { withUserContext } from "@/lib/db";
-import { reserveGeneration, settleGeneration } from "@/lib/usage";
 import {
-  documentChunks,
   documents,
   projects,
 } from "@/lib/db/schema";
+import { processDocument } from "@/lib/document-processing";
+import { reportOperationalError } from "@/lib/operational";
 import { readJsonBody } from "@/lib/read-json";
 
 const documentRequestSchema = z
@@ -53,6 +45,7 @@ export async function GET(_request: Request, context: RouteContext) {
         chunkCount: documents.chunkCount,
         status: documents.status,
         createdAt: documents.createdAt,
+        canRetry: sql<boolean>`${documents.sourceText} is not null`,
       })
       .from(documents)
       .where(eq(documents.projectId, projectId));
@@ -94,9 +87,8 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
-  let chunks;
   try {
-    chunks = chunkDocument(parsed.data.text);
+    chunkDocument(parsed.data.text);
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Document is invalid." },
@@ -134,6 +126,7 @@ export async function POST(request: Request, context: RouteContext) {
           projectId,
           userId: user.id,
           filename,
+          sourceText: parsed.data.text,
           chunkCount: 0,
           status: "processing",
         })
@@ -144,7 +137,7 @@ export async function POST(request: Request, context: RouteContext) {
       return { kind: "created" as const, id: created.id };
     });
   } catch (error) {
-    console.error("Could not reserve document ingestion.", error);
+    reportOperationalError("database", error);
     return NextResponse.json(
       { error: "Document storage is temporarily unavailable." },
       { status: 503 },
@@ -161,118 +154,32 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
-  let reservation;
-  try {
-    reservation = await reserveGeneration(
-      user.id,
-      embeddingModelId,
-      { maximumPromptTokens: 50_000, maximumOutputTokens: 0 },
-    );
-  } catch (error) {
-    console.error("Could not reserve document-indexing quota.", error);
-    await markDocumentFailed(user.id, document.id);
-    return NextResponse.json(
-      { error: "Usage limits are temporarily unavailable." },
-      { status: 503 },
-    );
-  }
-  if (!reservation.ok) {
-    await markDocumentFailed(user.id, document.id);
+  const result = await processDocument({
+    userId: user.id,
+    projectId,
+    documentId: document.id,
+    filename,
+    text: parsed.data.text,
+  });
+  if (!result.ok) {
     return NextResponse.json(
       {
-        error:
-          reservation.reason === "user_quota"
-            ? "You have reached this month's 30 AI requests."
-            : reservation.reason === "failed_attempt_limit"
-              ? "Too many unsuccessful or in-progress AI requests this month. Please wait before trying again."
-              : "AI Studio has reached its daily generation budget.",
-      },
-      { status: 429 },
-    );
-  }
-
-  try {
-    const { embeddings, usage } = await embedTexts(
-      chunks.map((chunk) => chunk.content),
-    );
-    if (embeddings.length !== chunks.length) {
-      throw new Error("The embedding provider returned an incomplete result.");
-    }
-
-    await settleGeneration({
-      userId: user.id,
-      eventId: reservation.eventId,
-      day: reservation.day,
-      reservedCostUsd: reservation.reservedCostUsd,
-      status: "completed",
-      promptTokens: usage.tokens,
-      onCompleted: async (transaction) => {
-        await transaction.insert(documentChunks).values(
-          chunks.map((chunk, index) => ({
-            documentId: document.id,
-            projectId,
-            userId: user.id,
-            chunkIndex: chunk.index,
-            content: chunk.content,
-            sourceStart: chunk.start,
-            sourceEnd: chunk.end,
-            embeddingModel: embeddingModelId,
-            embedding: embeddings[index]!,
-          })),
-        );
-        await transaction
-          .update(documents)
-          .set({ chunkCount: chunks.length, status: "ready" })
-          .where(eq(documents.id, document.id));
-      },
-    });
-
-    return NextResponse.json(
-      {
+        error: result.error,
         document: {
           id: document.id,
           filename,
-          chunkCount: chunks.length,
-          status: "ready",
+          chunkCount: 0,
+          status: "failed",
+          canRetry: true,
         },
       },
-      { status: 201 },
-    );
-  } catch (error) {
-    console.error("Document embedding or storage failed.", error);
-    const rateLimited = error instanceof GoogleRateLimitError;
-    try {
-      await settleGeneration({
-        userId: user.id,
-        eventId: reservation.eventId,
-        day: reservation.day,
-        reservedCostUsd: reservation.reservedCostUsd,
-        status: "failed",
-        releaseReservation: rateLimited,
-      });
-      await markDocumentFailed(user.id, document.id);
-    } catch (settlementError) {
-      console.error("Failed to settle document-indexing reservation.", settlementError);
-    }
-    return NextResponse.json(
       {
-        error: rateLimited
-          ? "Gemini is temporarily rate-limited. Please wait a minute and try again."
-          : "The document could not be indexed. Remove it and try again.",
-      },
-      {
-        status: rateLimited ? 429 : 502,
-        ...(rateLimited ? { headers: { "Retry-After": "60" } } : {}),
+        status: result.status,
+        ...(result.retryAfter
+          ? { headers: { "Retry-After": result.retryAfter } }
+          : {}),
       },
     );
   }
-}
-
-async function markDocumentFailed(userId: string, documentId: string) {
-  await withUserContext(userId, async (transaction) => {
-    await transaction
-      .update(documents)
-      .set({ status: "failed" })
-      .where(eq(documents.id, documentId));
-  });
+  return NextResponse.json({ document: result.document }, { status: 201 });
 }
