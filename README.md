@@ -8,10 +8,10 @@ Built by **Ibrahim Ahmed Ibrahim Eissa** · [GitHub](https://github.com/IbrahimA
 
 - English UI with an Arabic/RTL home-screen toggle, responsive layout, light/dark themes, prompt examples, and a read-only guest demo.
 - Email/password accounts and private projects.
-- One OpenAI provider behind an `AppSpecProvider` interface. Structured model output is validated before it can be saved.
+- Google Gemini behind an `AppSpecProvider` interface. Structured model output is validated before it can be saved.
 - Version 1 project specs and validated, PostgreSQL-backed records.
 - PostgreSQL row-level security on user-owned projects, versions, records, documents, actions, usage, and MCP credentials.
-- Monthly per-account generation quotas and a serialized global daily **estimated-cost** budget.
+- Monthly per-account request quotas, a cap on repeated failed attempts, and a serialized global daily **estimated-cost** budget.
 - An allowlisted table/form component registry. No model-generated source code or SQL.
 - Text/Markdown ingestion, pgvector retrieval, and assistant answers with quoted source passages and source offsets.
 - MCP tools/resources with one-time bearer credentials, record proposals, approval inbox, and audit history.
@@ -35,7 +35,7 @@ Requirements: Node.js 20.9 or newer, npm, Docker (or PostgreSQL 17 with the `vec
    docker compose up -d db
    ```
 
-3. Copy `.env.example` to `.env.local`. Generate a new Better Auth secret with `openssl rand -base64 32`, and set `OPENAI_API_KEY` to your own key. Model and embedding requests can incur provider charges.
+3. Copy `.env.example` to `.env.local`. Generate a new Better Auth secret with `openssl rand -base64 32`, and set `GEMINI_API_KEY` using a Google AI Studio free-tier key. The default generation model is `gemini-3.1-flash-lite`; override it with `GEMINI_MODEL` if needed.
 
 4. Apply the schema using the migration-only database role, then load the read-only guest demo using the restricted application role:
 
@@ -56,17 +56,25 @@ Open [http://localhost:3000](http://localhost:3000). Create an account to genera
 
 ## Environment
 
-See [.env.example](./.env.example). `DATABASE_URL`, `BETTER_AUTH_SECRET`, and `BETTER_AUTH_URL` are required for database and account operations. `MIGRATION_DATABASE_URL` is recommended for schema migrations. `OPENAI_API_KEY` is required for app generation, document embeddings, and RAG answers. The input/output cost rates are conservative estimates used for admission control; set them for the selected model and review provider billing separately. There is no billing integration.
+See [.env.example](./.env.example). `DATABASE_URL`, `BETTER_AUTH_SECRET`, and `BETTER_AUTH_URL` are required for database and account operations. `MIGRATION_DATABASE_URL` is required by schema migration and document re-embedding jobs. `GEMINI_API_KEY` is required for app generation, document embeddings, and RAG answers. New document vectors use `gemini-embedding-001` with 1,536 dimensions to match pgvector.
+
+The configured Gemini models have a free tier, subject to Google's model and rate limits. Free-tier prompts and responses may be used by Google to improve its products; do not send confidential business data unless that use is acceptable. The app does not enable a paid Google plan or billing. Cost estimates use the published standard token rates as a conservative guard, even while calls fit within free-tier allocations; configure the `AI_*_COST_PER_MILLION` variables if rates change. There is no billing integration.
+
+Google's current Gemini API terms require paid services for API clients made available to users in the EEA, Switzerland, or the UK. The free-tier configuration must not be deployed for users in those regions; confirm Google's terms and your organization's data policies before launch.
+
+After applying the new migration to a database containing documents, run `npm run db:reembed` once before using document search. This resumable job updates legacy vectors in batches using the Gemini free-tier API. It uses `MIGRATION_DATABASE_URL` and sets each account's transaction-local RLS context; keep that credential server-side.
 
 ## Engineering
 
 ```sh
 npm run typecheck
 npm run lint
-npm test
+npm test # set DATABASE_URL to include the mocked API workflow integration tests
 npm run test:db # after applying migrations to a local database
 npm run build
 ```
+
+`npm run evals` sends 20 live Gemini requests, spaced four seconds apart to reduce free-tier throttling. It requires a database and `GEMINI_API_KEY` and consumes Gemini free-tier request quota. The deterministic, mocked tests make no model calls.
 
 PostgreSQL RLS is applied to user-owned application data. API queries set a transaction-local `app.user_id` from the authenticated Better Auth session; the guest endpoint uses a fixed demo identity and only exposes read operations. The runtime database credential must remain server-only and should be a restricted, managed, pooled Postgres credential in production.
 
@@ -80,5 +88,5 @@ PostgreSQL RLS is applied to user-owned application data. API queries set a tran
 - Sharing/public publishing and version editing are not exposed yet. Generated project specs currently start at v1.
 - The assistant uses only retrieved document chunks; it does not treat prompts or documents as authorization and does not directly mutate records.
 - MCP credentials are account-wide and scoped to read app/record data plus proposing records for human review. Revoke credentials you no longer need.
-- `npm run evals` performs 20 live OpenAI requests. It requires the database and `OPENAI_API_KEY`, consumes the global estimated-cost budget, and may incur provider charges.
+- `npm run evals` performs 20 live Gemini requests. It requires the database and `GEMINI_API_KEY` and consumes free-tier request quota.
 - Quotas are enforced server-side per account and globally by a daily estimated-cost reservation. The estimate is only as accurate as the selected model's configured token rates and is not a hard limit on a provider's billed amount.

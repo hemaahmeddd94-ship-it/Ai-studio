@@ -9,12 +9,16 @@ import { reserveGeneration, settleGeneration } from "../src/lib/usage";
 
 const provider = getAppSpecProvider();
 const evaluationUser = `eval-${randomUUID()}`;
+const requestIntervalMs = 4_000;
 let passed = 0;
 let completed = 0;
 const failures: string[] = [];
 
 try {
-  for (const testCase of appSpecEvaluationCases) {
+  for (const [index, testCase] of appSpecEvaluationCases.entries()) {
+    if (index > 0) {
+      await new Promise((resolve) => setTimeout(resolve, requestIntervalMs));
+    }
     const reservation = await reserveGeneration(
       evaluationUser,
       provider.modelId,

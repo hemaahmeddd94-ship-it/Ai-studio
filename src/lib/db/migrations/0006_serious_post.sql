@@ -1,0 +1,1 @@
+ALTER TABLE "document_chunks" ADD COLUMN "embedding_model" text DEFAULT 'legacy' NOT NULL;

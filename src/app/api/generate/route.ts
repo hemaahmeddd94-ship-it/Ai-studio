@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth-session";
-import { GenerationRequestSchema } from "@/lib/app-spec";
+import { AppSpecSchema, GenerationRequestSchema } from "@/lib/app-spec";
 import { appVersions, projects } from "@/lib/db/schema";
 import { getAppSpecProvider } from "@/lib/generation/provider";
+import { GoogleRateLimitError } from "@/lib/generation/google-retry";
 import { readJsonBody } from "@/lib/read-json";
 import { reserveGeneration, settleGeneration } from "@/lib/usage";
 
@@ -42,7 +43,7 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error("App generation is not configured.", error);
     return NextResponse.json(
-      { error: "App generation is not configured. Add an OpenAI API key." },
+      { error: "App generation is not configured. Add a Gemini API key." },
       { status: 503 },
     );
   }
@@ -59,19 +60,24 @@ export async function POST(request: Request) {
   }
 
   if (!reservation.ok) {
-    const isUserLimit = reservation.reason === "user_quota";
+    const message =
+      reservation.reason === "user_quota"
+        ? "You have reached this month's 30 app generations."
+        : reservation.reason === "failed_attempt_limit"
+          ? "Too many unsuccessful or in-progress AI requests this month. Please wait before trying again."
+          : "AI Studio has reached its daily generation budget. Try again tomorrow.";
     return NextResponse.json(
-      {
-        error: isUserLimit
-          ? "You have reached this month's 30 app generations."
-          : "AI Studio has reached its daily generation budget. Try again tomorrow.",
-      },
+      { error: message },
       { status: 429 },
     );
   }
 
   try {
     const generated = await provider.generate(parsed.data.prompt);
+    const spec = AppSpecSchema.safeParse(generated.spec);
+    if (!spec.success) {
+      throw new Error("The Gemini provider returned an invalid app specification.");
+    }
     const project = await settleGeneration({
       userId: user.id,
       eventId: reservation.eventId,
@@ -83,7 +89,7 @@ export async function POST(request: Request) {
       onCompleted: async (transaction) => {
         const [createdProject] = await transaction
           .insert(projects)
-          .values({ userId: user.id, name: generated.spec.title })
+          .values({ userId: user.id, name: spec.data.title })
           .returning({ id: projects.id, name: projects.name });
 
         if (!createdProject) {
@@ -94,7 +100,7 @@ export async function POST(request: Request) {
           projectId: createdProject.id,
           userId: user.id,
           version: 1,
-          spec: generated.spec,
+          spec: spec.data,
         });
 
         return createdProject;
@@ -105,11 +111,12 @@ export async function POST(request: Request) {
       project: {
         ...project,
         version: 1,
-        spec: generated.spec,
+        spec: spec.data,
       },
     });
   } catch (error) {
     console.error("App generation failed.", error);
+    const rateLimited = error instanceof GoogleRateLimitError;
     try {
       await settleGeneration({
         userId: user.id,
@@ -117,14 +124,22 @@ export async function POST(request: Request) {
         day: reservation.day,
         reservedCostUsd: reservation.reservedCostUsd,
         status: "failed",
+        releaseReservation: rateLimited,
       });
     } catch (settlementError) {
       console.error("Failed to settle generation reservation.", settlementError);
     }
 
     return NextResponse.json(
-      { error: "The app could not be generated. Your saved projects are unchanged." },
-      { status: 502 },
+      {
+        error: rateLimited
+          ? "Gemini is temporarily rate-limited. Please wait a minute and try again."
+          : "The app could not be generated. Your saved projects are unchanged.",
+      },
+      {
+        status: rateLimited ? 429 : 502,
+        ...(rateLimited ? { headers: { "Retry-After": "60" } } : {}),
+      },
     );
   }
 }
