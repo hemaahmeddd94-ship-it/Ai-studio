@@ -51,4 +51,43 @@ describe("transactional account email", () => {
     ).rejects.toThrow("RESEND_API_KEY and EMAIL_FROM are required");
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("prints a verification link in development when email is not configured", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("RESEND_API_KEY", "");
+    vi.stubEnv("EMAIL_FROM", "");
+    const fetchMock = vi.fn();
+    const logMock = vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.stubGlobal("fetch", fetchMock);
+
+    await sendTransactionalEmail({
+      to: "person@example.test",
+      subject: "Verify your account",
+      text: "Verify your email.",
+      developmentLink: "http://localhost:3000/verify?token=local-test-token",
+    });
+
+    expect(logMock).toHaveBeenCalledWith(
+      "Development-only email link:",
+      "http://localhost:3000/verify?token=local-test-token",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not print verification links outside development", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("RESEND_API_KEY", "");
+    vi.stubEnv("EMAIL_FROM", "");
+    const logMock = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    await expect(
+      sendTransactionalEmail({
+        to: "person@example.test",
+        subject: "Verify your account",
+        text: "Verify your email.",
+        developmentLink: "https://example.test/verify?token=local-test-token",
+      }),
+    ).rejects.toThrow("RESEND_API_KEY and EMAIL_FROM are required");
+    expect(logMock).not.toHaveBeenCalled();
+  });
 });

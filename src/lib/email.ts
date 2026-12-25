@@ -4,10 +4,15 @@ export async function sendTransactionalEmail(input: {
   to: string;
   subject: string;
   text: string;
+  developmentLink?: string;
 }) {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_FROM;
   if (!apiKey || !from) {
+    if (process.env.NODE_ENV === "development" && input.developmentLink) {
+      console.info("Development-only email link:", input.developmentLink);
+      return;
+    }
     throw new Error("RESEND_API_KEY and EMAIL_FROM are required to send account email.");
   }
 

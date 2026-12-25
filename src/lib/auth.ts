@@ -54,6 +54,7 @@ export function getAuth() {
           to: user.email,
           subject: "Verify your AI Studio email",
           text: `Verify your email address using this link:\n\n${url}\n\nIf you did not create this account, you can ignore this email.`,
+          developmentLink: url,
         }),
     },
     user: {
@@ -95,8 +96,11 @@ export function getAuth() {
         "/request-password-reset": { window: 60, max: 5 },
       },
     },
-    trustedOrigins: process.env.BETTER_AUTH_URL.split(",").map((origin) =>
-      origin.trim(),
-    ),
+    trustedOrigins: [
+      ...process.env.BETTER_AUTH_URL.split(",").map((origin) => origin.trim()),
+      ...(process.env.NODE_ENV === "development"
+        ? ["https://localhost:3000"]
+        : []),
+    ],
   });
 }
