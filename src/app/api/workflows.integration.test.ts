@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { Client } from "pg";
 import { demoAppSpec, demoRecords, type AppSpec } from "@/lib/app-spec";
 import { closeDb, getDb, withUserContext } from "@/lib/db";
@@ -67,6 +67,7 @@ import { proposeRecordAction } from "@/lib/agent-actions";
 import { GoogleRateLimitError } from "@/lib/generation/google-retry";
 import { embeddingDimensions, embeddingModelId } from "@/lib/generation/embeddings";
 import { reembedChunkBatch } from "@/lib/generation/reembed";
+import { reserveGeneration, settleGeneration } from "@/lib/usage";
 
 const databaseEnabled = Boolean(process.env.DATABASE_URL);
 const describeWithDatabase = describe.skipIf(!databaseEnabled);
@@ -370,6 +371,143 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
       Number(budgetBefore?.reservedCostUsd ?? 0),
       6,
     );
+  });
+
+  it("excludes unbilled failures, ignores in-flight attempts, and expires stale reservations", async () => {
+    const now = new Date();
+    const recent = new Date(now.getTime() - 5 * 60 * 1000);
+    const stale = new Date("2000-01-01T00:00:00.000Z");
+    const staleDay = stale.toISOString().slice(0, 10);
+    const staleReservationCost = "0.250000";
+    const [budgetBefore] = await getDb()
+      .select({ reservedCostUsd: dailyBudgets.reservedCostUsd })
+      .from(dailyBudgets)
+      .where(eq(dailyBudgets.day, staleDay));
+
+    await getDb()
+      .insert(dailyBudgets)
+      .values({ day: staleDay, reservedCostUsd: staleReservationCost })
+      .onConflictDoUpdate({
+        target: dailyBudgets.day,
+        set: {
+          reservedCostUsd: sql`${dailyBudgets.reservedCostUsd} + ${staleReservationCost}`,
+        },
+      });
+
+    let reservation: Awaited<ReturnType<typeof reserveGeneration>> | undefined;
+    try {
+      await withUserContext(state.userId, async (transaction) => {
+        await transaction.insert(usageEvents).values([
+          ...Array.from({ length: 4 }, () => ({
+            userId: state.userId,
+            status: "failed",
+            model: "billable-recent-failure",
+            estimatedCostUsd: "0.010000",
+            createdAt: recent,
+          })),
+          {
+            userId: state.userId,
+            status: "failed",
+            model: "unbilled-429",
+            estimatedCostUsd: "0.000000",
+            createdAt: recent,
+          },
+          {
+            userId: state.userId,
+            status: "reserved",
+            model: "in-flight",
+            estimatedCostUsd: "0.100000",
+            createdAt: recent,
+          },
+          {
+            userId: state.userId,
+            status: "failed",
+            model: "outside-window-failure",
+            estimatedCostUsd: "0.010000",
+            createdAt: stale,
+          },
+          {
+            userId: state.userId,
+            status: "reserved",
+            model: "stale-reservation",
+            estimatedCostUsd: staleReservationCost,
+            createdAt: stale,
+          },
+        ]);
+      });
+
+      reservation = await reserveGeneration(
+        state.userId,
+        "gemini-3.1-flash-lite",
+      );
+      expect(reservation.ok).toBe(true);
+      if (!reservation.ok) {
+        return;
+      }
+
+      const [expired] = await withUserContext(state.userId, async (transaction) =>
+        transaction
+          .select({
+            status: usageEvents.status,
+            cost: usageEvents.estimatedCostUsd,
+          })
+          .from(usageEvents)
+          .where(eq(usageEvents.model, "stale-reservation")),
+      );
+      const [budgetAfterExpiration] = await getDb()
+        .select({ reservedCostUsd: dailyBudgets.reservedCostUsd })
+        .from(dailyBudgets)
+        .where(eq(dailyBudgets.day, staleDay));
+
+      expect(expired).toEqual({ status: "failed", cost: "0.000000" });
+      expect(Number(budgetAfterExpiration?.reservedCostUsd ?? 0)).toBeCloseTo(
+        Number(budgetBefore?.reservedCostUsd ?? 0),
+        6,
+      );
+    } finally {
+      if (reservation?.ok) {
+        await settleGeneration({
+          userId: state.userId,
+          eventId: reservation.eventId,
+          day: reservation.day,
+          reservedCostUsd: reservation.reservedCostUsd,
+          status: "failed",
+          releaseReservation: true,
+        });
+      }
+      if (budgetBefore) {
+        await getDb()
+          .update(dailyBudgets)
+          .set({ reservedCostUsd: budgetBefore.reservedCostUsd })
+          .where(eq(dailyBudgets.day, staleDay));
+      } else {
+        await getDb()
+          .delete(dailyBudgets)
+          .where(eq(dailyBudgets.day, staleDay));
+      }
+    }
+  });
+
+  it("limits only billable failures within the rolling hour", async () => {
+    const recent = new Date(Date.now() - 5 * 60 * 1000);
+    await withUserContext(state.userId, async (transaction) => {
+      await transaction.insert(usageEvents).values(
+        Array.from({ length: 5 }, () => ({
+          userId: state.userId,
+          status: "failed",
+          model: "billable-recent-failure",
+          estimatedCostUsd: "0.010000",
+          createdAt: recent,
+        })),
+      );
+    });
+
+    await expect(
+      reserveGeneration(state.userId, "gemini-3.1-flash-lite"),
+    ).resolves.toMatchObject({
+      ok: false,
+      reason: "failed_attempt_limit",
+    });
   });
 
   it("rejects generation when the monthly account quota is exhausted", async () => {

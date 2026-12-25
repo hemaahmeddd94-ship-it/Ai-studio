@@ -1,10 +1,11 @@
-import { and, eq, gte, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, gte, lt, ne, sql } from "drizzle-orm";
 import { dailyBudgets, usageEvents } from "@/lib/db/schema";
 import { withUserContext } from "@/lib/db";
 import type { Transaction } from "@/lib/db";
 
 const monthlyUserLimit = 30;
-const monthlyFailedAttemptLimit = 5;
+const failedAttemptLimit = 5;
+const failedAttemptWindowMs = 60 * 60 * 1000;
 const maximumPromptTokens = 10_000;
 const maximumOutputTokens = 1_800;
 
@@ -59,11 +60,50 @@ export async function reserveGeneration(
   const monthStart = new Date(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
   );
+  const failedAttemptWindowStart = new Date(
+    now.getTime() - failedAttemptWindowMs,
+  );
 
   return withUserContext(userId, async (transaction) => {
     await transaction.execute(
       sql`select pg_advisory_xact_lock(hashtext('ai_studio_global_budget'))`,
     );
+
+    const expiredReservations = await transaction
+      .select({
+        day: sql<string>`to_char(${usageEvents.createdAt} at time zone 'UTC', 'YYYY-MM-DD')`,
+        cost: usageEvents.estimatedCostUsd,
+      })
+      .from(usageEvents)
+      .where(
+        and(
+          eq(usageEvents.userId, userId),
+          eq(usageEvents.status, "reserved"),
+          lt(usageEvents.createdAt, failedAttemptWindowStart),
+        ),
+      );
+
+    if (expiredReservations.length > 0) {
+      await transaction
+        .update(usageEvents)
+        .set({ status: "failed", estimatedCostUsd: "0.000000" })
+        .where(
+          and(
+            eq(usageEvents.userId, userId),
+            eq(usageEvents.status, "reserved"),
+            lt(usageEvents.createdAt, failedAttemptWindowStart),
+          ),
+        );
+
+      for (const expired of expiredReservations) {
+        await transaction
+          .update(dailyBudgets)
+          .set({
+            reservedCostUsd: sql`greatest(0, ${dailyBudgets.reservedCostUsd} - ${expired.cost}::numeric)`,
+          })
+          .where(eq(dailyBudgets.day, expired.day));
+      }
+    }
 
     const [usage] = await transaction
       .select({ count: sql<number>`count(*)::int` })
@@ -86,11 +126,12 @@ export async function reserveGeneration(
       .where(
         and(
           eq(usageEvents.userId, userId),
-          gte(usageEvents.createdAt, monthStart),
-          inArray(usageEvents.status, ["failed", "reserved"]),
+          gte(usageEvents.createdAt, failedAttemptWindowStart),
+          eq(usageEvents.status, "failed"),
+          sql`${usageEvents.estimatedCostUsd}::numeric > 0`,
         ),
       );
-    if ((failedUsage?.count ?? 0) >= monthlyFailedAttemptLimit) {
+    if ((failedUsage?.count ?? 0) >= failedAttemptLimit) {
       return { ok: false as const, reason: "failed_attempt_limit" as const };
     }
 
