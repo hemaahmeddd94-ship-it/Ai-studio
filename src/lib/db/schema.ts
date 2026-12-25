@@ -229,6 +229,7 @@ export const documents = pgTable(
       .references(() => projects.id, { onDelete: "cascade" }),
     userId: text("user_id").notNull(),
     filename: text("filename").notNull(),
+    sourceText: text("source_text"),
     chunkCount: integer("chunk_count").notNull(),
     status: text("status").notNull().default("processing"),
     createdAt: timestamp("created_at", { withTimezone: true })

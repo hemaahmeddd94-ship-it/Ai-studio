@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { localized, useAppPreferences } from "@/components/AppPreferences";
 
 type PendingAction = {
   id: string;
@@ -15,12 +16,15 @@ type PendingAction = {
 };
 
 export function ApprovalsInbox() {
+  const { language } = useAppPreferences();
   const { data: session, isPending } = authClient.useSession();
   const userId = session?.user.id;
   const [actions, setActions] = useState<PendingAction[]>([]);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
   const [message, setMessage] = useState("");
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
 
   useEffect(() => {
     if (!userId) {
@@ -80,8 +84,8 @@ export function ApprovalsInbox() {
       );
       setMessage(
         decision === "approve"
-          ? "Approved record saved to its app."
-          : "The proposed action was rejected.",
+          ? t("Approved record saved to its app.", "تم حفظ السجل الموافق عليه في تطبيقه.")
+          : t("The proposed action was rejected.", "تم رفض الإجراء المقترح."),
       );
     } catch (decisionError) {
       setError(
@@ -95,14 +99,14 @@ export function ApprovalsInbox() {
   }
 
   if (isPending) {
-    return <div className="demo-state" role="status">Checking your account…</div>;
+    return <div className="demo-state" role="status">{t("Checking your account…", "جارٍ التحقق من حسابك…")}</div>;
   }
   if (!session) {
     return (
       <div className="settings-login">
-        <h2>Sign in to review actions.</h2>
-        <p>Only you can approve changes to your private apps.</p>
-        <Link className="button button-primary" href="/login">Sign in</Link>
+        <h2>{t("Sign in to review actions.", "سجّل الدخول لمراجعة الإجراءات.")}</h2>
+        <p>{t("Only you can approve changes to your private apps.", "يمكنك وحدك الموافقة على التغييرات في تطبيقاتك الخاصة.")}</p>
+        <Link className="button button-primary" href="/login">{t("Sign in", "تسجيل الدخول")}</Link>
       </div>
     );
   }
@@ -114,10 +118,12 @@ export function ApprovalsInbox() {
       {actions.length === 0 ? (
         <div className="documents-empty approvals-empty">
           <span aria-hidden="true">✓</span>
-          <p>Nothing is waiting for your approval.</p>
+          <p>{t("Nothing is waiting for your approval.", "لا توجد إجراءات بانتظار موافقتك.")}</p>
           <small>
-            MCP clients can suggest record changes; they are never saved
-            without your approval.
+            {t(
+              "MCP clients can suggest record changes; they are never saved without your approval.",
+              "يمكن لعملاء MCP اقتراح تغييرات على السجلات، ولا تُحفظ دون موافقتك.",
+            )}
           </small>
         </div>
       ) : (
@@ -125,20 +131,24 @@ export function ApprovalsInbox() {
           <article className="approval-card" key={action.id}>
             <div className="approval-header">
               <span className="approval-status">
-                <span /> Needs your review
+                <span />                 {t("Needs your review", "تحتاج إلى مراجعتك")}
               </span>
               <time dateTime={action.createdAt}>
-                {new Date(action.createdAt).toLocaleString()}
+                {new Date(action.createdAt).toLocaleString(
+                  language === "ar" ? "ar" : "en",
+                )}
               </time>
             </div>
             <div className="approval-copy">
               <span className="eyebrow">
                 {action.projectName.toUpperCase()}
               </span>
-              <h2>Add a record to {action.projectName}?</h2>
+              <h2>{t("Add a record to", "إضافة سجل إلى")} {action.projectName}؟</h2>
               <p>
-                An MCP-connected assistant proposed this change. Review every
-                value before deciding.
+                {t(
+                  "An MCP-connected assistant proposed this change. Review every value before deciding.",
+                  "اقترح مساعد متصل بـ MCP هذا التغيير. راجع كل قيمة قبل اتخاذ القرار.",
+                )}
               </p>
             </div>
             <dl className="approval-data">
@@ -156,7 +166,7 @@ export function ApprovalsInbox() {
                 onClick={() => void decide(action.id, "reject")}
                 type="button"
               >
-                Reject
+                {t("Reject", "رفض")}
               </button>
               <button
                 className="button button-primary"
@@ -164,7 +174,9 @@ export function ApprovalsInbox() {
                 onClick={() => void decide(action.id, "approve")}
                 type="button"
               >
-                {busyId === action.id ? "Saving…" : "Approve & save record"}
+                {busyId === action.id
+                  ? t("Saving…", "جارٍ الحفظ…")
+                  : t("Approve & save record", "الموافقة وحفظ السجل")}
               </button>
             </div>
           </article>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { localized, useAppPreferences } from "@/components/AppPreferences";
 
 type AuditEvent = {
   id: string;
@@ -14,10 +15,13 @@ type AuditEvent = {
 };
 
 export function AuditLog() {
+  const { language } = useAppPreferences();
   const { data: session, isPending } = authClient.useSession();
   const userId = session?.user.id;
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [error, setError] = useState("");
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
 
   useEffect(() => {
     if (!userId) {
@@ -56,14 +60,14 @@ export function AuditLog() {
   }, [userId]);
 
   if (isPending) {
-    return <div className="demo-state" role="status">Checking your account…</div>;
+    return <div className="demo-state" role="status">{t("Checking your account…", "جارٍ التحقق من حسابك…")}</div>;
   }
   if (!session) {
     return (
       <div className="settings-login">
-        <h2>Sign in to view the audit log.</h2>
-        <p>Only you can read the history of your private apps.</p>
-        <Link className="button button-primary" href="/login">Sign in</Link>
+        <h2>{t("Sign in to view the audit log.", "سجّل الدخول لعرض سجل التدقيق.")}</h2>
+        <p>{t("Only you can read the history of your private apps.", "يمكنك وحدك الاطلاع على سجل تطبيقاتك الخاصة.")}</p>
+        <Link className="button button-primary" href="/login">{t("Sign in", "تسجيل الدخول")}</Link>
       </div>
     );
   }
@@ -74,8 +78,8 @@ export function AuditLog() {
       {events.length === 0 ? (
         <div className="documents-empty">
           <span aria-hidden="true">◷</span>
-          <p>No agent actions have been recorded.</p>
-          <small>Every proposal and human decision appears here.</small>
+          <p>{t("No agent actions have been recorded.", "لم تُسجّل أي إجراءات للوكلاء.")}</p>
+          <small>{t("Every proposal and human decision appears here.", "يظهر هنا كل اقتراح وقرار بشري.")}</small>
         </div>
       ) : (
         events.map((event) => (
@@ -84,14 +88,16 @@ export function AuditLog() {
               className={`audit-event-dot${event.event === "action_rejected" ? " rejected" : ""}`}
             />
             <div className="audit-event-content">
-              <strong>{labelForEvent(event.event)}</strong>
+              <strong>{labelForEvent(event.event, language)}</strong>
               <span>{event.projectName}</span>
               {event.details.recordId && (
                 <small>Record ID: {String(event.details.recordId)}</small>
               )}
             </div>
             <time dateTime={event.createdAt}>
-              {new Date(event.createdAt).toLocaleString()}
+              {new Date(event.createdAt).toLocaleString(
+                language === "ar" ? "ar" : "en",
+              )}
             </time>
           </article>
         ))
@@ -100,15 +106,15 @@ export function AuditLog() {
   );
 }
 
-function labelForEvent(event: string) {
+function labelForEvent(event: string, language: "en" | "ar") {
   switch (event) {
     case "action_proposed":
-      return "A record was proposed for review";
+      return localized(language, "A record was proposed for review", "تم اقتراح سجل للمراجعة");
     case "action_approved":
-      return "A record proposal was approved";
+      return localized(language, "A record proposal was approved", "تمت الموافقة على اقتراح سجل");
     case "action_rejected":
-      return "A record proposal was rejected";
+      return localized(language, "A record proposal was rejected", "تم رفض اقتراح سجل");
     default:
-      return "An app event was recorded";
+      return localized(language, "An app event was recorded", "تم تسجيل حدث في التطبيق");
   }
 }

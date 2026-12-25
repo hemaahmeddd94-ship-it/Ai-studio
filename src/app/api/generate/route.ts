@@ -5,6 +5,7 @@ import { appVersions, projects } from "@/lib/db/schema";
 import { getAppSpecProvider } from "@/lib/generation/provider";
 import { GoogleRateLimitError } from "@/lib/generation/google-retry";
 import { readJsonBody } from "@/lib/read-json";
+import { reportOperationalError } from "@/lib/operational";
 import { reserveGeneration, settleGeneration } from "@/lib/usage";
 
 export const maxDuration = 30;
@@ -41,7 +42,7 @@ export async function POST(request: Request) {
   try {
     provider = getAppSpecProvider();
   } catch (error) {
-    console.error("App generation is not configured.", error);
+    reportOperationalError("application", error);
     return NextResponse.json(
       { error: "App generation is not configured. Add a Gemini API key." },
       { status: 503 },
@@ -52,7 +53,7 @@ export async function POST(request: Request) {
   try {
     reservation = await reserveGeneration(user.id, provider.modelId);
   } catch (error) {
-    console.error("Failed to reserve generation quota.", error);
+    reportOperationalError("database", error);
     return NextResponse.json(
       { error: "Usage limits are temporarily unavailable." },
       { status: 503 },
@@ -60,6 +61,9 @@ export async function POST(request: Request) {
   }
 
   if (!reservation.ok) {
+    if (reservation.reason === "global_budget") {
+      reportOperationalError("ai_budget");
+    }
     const message =
       reservation.reason === "user_quota"
         ? "You have reached this month's 30 app generations."
@@ -115,8 +119,8 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
-    console.error("App generation failed.", error);
     const rateLimited = error instanceof GoogleRateLimitError;
+    reportOperationalError(rateLimited ? "gemini_rate_limit" : "application", error);
     try {
       await settleGeneration({
         userId: user.id,
@@ -127,7 +131,7 @@ export async function POST(request: Request) {
         releaseReservation: rateLimited,
       });
     } catch (settlementError) {
-      console.error("Failed to settle generation reservation.", settlementError);
+      reportOperationalError("database", settlementError);
     }
 
     return NextResponse.json(

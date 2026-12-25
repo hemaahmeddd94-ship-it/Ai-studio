@@ -26,16 +26,32 @@ export async function GET(_request: Request, context: RouteContext) {
       return null;
     }
 
-    const [version] = await transaction
-      .select()
+    const savedVersions = await transaction
+      .select({
+        version: appVersions.version,
+        spec: appVersions.spec,
+        createdAt: appVersions.createdAt,
+      })
       .from(appVersions)
       .where(eq(appVersions.projectId, projectId))
       .orderBy(desc(appVersions.version))
-      .limit(1);
+      .limit(50);
+    const version = savedVersions[0];
     const spec = AppSpecSchema.safeParse(version?.spec);
     if (!spec.success) {
       throw new Error("Saved app specification is invalid.");
     }
+    const versionHistory = savedVersions.map((saved) => {
+      const savedSpec = AppSpecSchema.safeParse(saved.spec);
+      if (!savedSpec.success) {
+        throw new Error("A saved app version is invalid.");
+      }
+      return {
+        version: saved.version,
+        title: savedSpec.data.title,
+        createdAt: saved.createdAt,
+      };
+    });
 
     const savedRecords = await transaction
       .select({
@@ -52,6 +68,7 @@ export async function GET(_request: Request, context: RouteContext) {
       version: version.version,
       spec: spec.data,
       records: savedRecords,
+      versionHistory,
     };
   });
 

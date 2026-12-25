@@ -1,8 +1,10 @@
 "use client";
 
 import type { ComponentType, FormEvent } from "react";
+import { Fragment } from "react";
 import { useState } from "react";
 import type { AppField, AppRecord, AppSpec } from "@/lib/app-spec";
+import { localized, useAppPreferences } from "@/components/AppPreferences";
 
 export type SavedRecord = {
   id: string;
@@ -14,9 +16,14 @@ type RendererProps = {
   spec: AppSpec;
   records: SavedRecord[];
   projectId?: string;
+  version?: number;
   readOnly: boolean;
   saving: boolean;
   onSave: (data: AppRecord) => Promise<void>;
+  onUpdate?: (recordId: string, data: AppRecord) => Promise<void>;
+  onDelete?: (recordId: string) => Promise<void>;
+  initialData?: AppRecord;
+  onCancel?: () => void;
 };
 
 type AssistantResponse = {
@@ -29,44 +36,137 @@ type AssistantResponse = {
     start: number;
     end: number;
   }>;
+  recordCitations: Array<{
+    sourceNumber: number;
+    recordId: string;
+    label: string;
+    excerpt: string;
+  }>;
 };
 
-function RecordsTable({ spec, records }: RendererProps) {
+function RecordsTable({
+  spec,
+  records,
+  readOnly,
+  saving,
+  onUpdate,
+  onDelete,
+}: RendererProps) {
+  const { language } = useAppPreferences();
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
+  const [editingId, setEditingId] = useState("");
+  const [error, setError] = useState("");
+
   return (
-    <div className="records-table-wrap">
-      <table className="records-table">
-        <thead>
-          <tr>
-            {spec.collection.fields.map((field) => (
-              <th key={field.key} scope="col">
-                {field.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {records.map((record) => (
-            <tr key={record.id}>
-              {spec.collection.fields.map((field) => (
-                <td key={field.key}>
-                  {formatValue(field, record.data[field.key])}
-                </td>
-              ))}
-            </tr>
-          ))}
-          {records.length === 0 && (
+    <>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="records-table-wrap">
+        <table className="records-table">
+          <thead>
             <tr>
-              <td
-                className="records-empty"
-                colSpan={spec.collection.fields.length}
-              >
-                No records yet. Add the first one with the form.
-              </td>
+              {spec.collection.fields.map((field) => (
+                <th key={field.key} scope="col">
+                  {field.label}
+                </th>
+              ))}
+              {!readOnly && <th scope="col">{t("Actions", "الإجراءات")}</th>}
             </tr>
-          )}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {records.map((record) => (
+              <Fragment key={record.id}>
+                <tr>
+                  {spec.collection.fields.map((field) => (
+                    <td key={field.key}>
+                      {formatValue(field, record.data[field.key], language)}
+                    </td>
+                  ))}
+                  {!readOnly && (
+                    <td>
+                      <div className="record-actions">
+                        <button
+                          className="document-remove"
+                          disabled={saving}
+                          onClick={() => {
+                            setError("");
+                            setEditingId(editingId === record.id ? "" : record.id);
+                          }}
+                          type="button"
+                        >
+                          {editingId === record.id
+                            ? t("Cancel", "إلغاء")
+                            : t("Edit", "تعديل")}
+                        </button>
+                        <button
+                          className="document-remove"
+                          disabled={saving}
+                          onClick={() => {
+                            if (!window.confirm(t(
+                              "Delete this record permanently?",
+                              "هل تريد حذف هذا السجل نهائيًا؟",
+                            ))) {
+                              return;
+                            }
+                            setError("");
+                            void onDelete?.(record.id).catch((deleteError: unknown) => {
+                              setError(
+                                deleteError instanceof Error
+                                  ? deleteError.message
+                                  : t("The record could not be deleted.", "تعذر حذف السجل."),
+                              );
+                            });
+                          }}
+                          type="button"
+                        >
+                          {t("Delete", "حذف")}
+                        </button>
+                      </div>
+                    </td>
+                  )}
+                </tr>
+                {editingId === record.id && (
+                  <tr>
+                    <td colSpan={spec.collection.fields.length + 1}>
+                      <RecordForm
+                        key={record.id}
+                        spec={spec}
+                        records={records}
+                        readOnly={false}
+                        saving={saving}
+                        initialData={record.data}
+                        onSave={async (data) => {
+                          if (!onUpdate) {
+                            throw new Error("Record editing is unavailable.");
+                          }
+                          await onUpdate(record.id, data);
+                          setEditingId("");
+                        }}
+                        onCancel={() => setEditingId("")}
+                      />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            ))}
+            {records.length === 0 && (
+              <tr>
+                <td
+                  className="records-empty"
+                  colSpan={spec.collection.fields.length + (readOnly ? 0 : 1)}
+                >
+                  {t("No records yet. Add the first one with the form.", "لا توجد سجلات بعد. أضف أول سجل باستخدام النموذج.")}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -75,7 +175,12 @@ function RecordForm({
   readOnly,
   saving,
   onSave,
+  initialData,
+  onCancel,
 }: RendererProps) {
+  const { language } = useAppPreferences();
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
   const [error, setError] = useState("");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -114,8 +219,16 @@ function RecordForm({
     <form className="record-form" onSubmit={submit}>
       <div className="form-heading">
         <div>
-          <p className="eyebrow">ADD TO YOUR WORKSPACE</p>
-          <h3>New {spec.collection.singular.toLowerCase()}</h3>
+          <p className="eyebrow">
+            {initialData
+              ? t("EDIT YOUR RECORD", "تعديل سجلك")
+              : t("ADD TO YOUR WORKSPACE", "إضافة إلى مساحة العمل")}
+          </p>
+          <h3>
+            {initialData
+              ? `${t("Edit", "تعديل")} ${spec.collection.singular.toLowerCase()}`
+              : `${t("New", "جديد")} ${spec.collection.singular.toLowerCase()}`}
+          </h3>
         </div>
         <span className="form-icon" aria-hidden="true">
           +
@@ -128,7 +241,11 @@ function RecordForm({
               {field.label}
               {field.required && <span className="required-mark"> *</span>}
             </span>
-            <FieldInput field={field} disabled={readOnly || saving} />
+            <FieldInput
+              field={field}
+              disabled={readOnly || saving}
+              initialValue={initialData?.[field.key]}
+            />
           </label>
         ))}
       </div>
@@ -137,9 +254,19 @@ function RecordForm({
           {error}
         </p>
       )}
+      {initialData && onCancel && (
+        <button
+          className="button button-outline form-submit"
+          disabled={saving}
+          onClick={onCancel}
+          type="button"
+        >
+          {t("Cancel", "إلغاء")}
+        </button>
+      )}
       {readOnly ? (
         <a className="button button-dark form-submit" href="/login">
-          Sign in to add records <span aria-hidden="true">↗</span>
+          {t("Sign in to add records", "سجّل الدخول لإضافة سجلات")} <span aria-hidden="true">↗</span>
         </a>
       ) : (
         <button
@@ -147,12 +274,21 @@ function RecordForm({
           disabled={saving}
           type="submit"
         >
-          {saving ? "Saving…" : "Save record"}
+          {saving
+            ? initialData
+              ? t("Updating…", "جارٍ التحديث…")
+              : t("Saving…", "جارٍ الحفظ…")
+            : initialData
+              ? t("Update record", "تحديث السجل")
+              : t("Save record", "حفظ السجل")}
           {!saving && <span aria-hidden="true">↗</span>}
         </button>
       )}
       <p className="form-footnote">
-        Saved to your private workspace. Only your account can access this data.
+        {t(
+          "Saved to your private workspace. Only your account can access this data.",
+          "يُحفظ في مساحة عملك الخاصة. لا يمكن الوصول إلى هذه البيانات إلا من حسابك.",
+        )}
       </p>
     </form>
   );
@@ -161,11 +297,20 @@ function RecordForm({
 function FieldInput({
   field,
   disabled,
+  initialValue,
 }: {
   field: AppField;
   disabled: boolean;
+  initialValue?: AppRecord[string];
 }) {
+  const { language } = useAppPreferences();
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
   const inputId = `record-${field.key}`;
+  const defaultValue =
+    initialValue === null || initialValue === undefined
+      ? ""
+      : String(initialValue);
 
   if (field.type === "status") {
     return (
@@ -175,10 +320,10 @@ function FieldInput({
         id={inputId}
         name={field.key}
         required={field.required}
-        defaultValue=""
+        defaultValue={defaultValue}
       >
         <option value="" disabled>
-          Choose a status
+          {t("Choose a status", "اختر الحالة")}
         </option>
         {field.options.map((option) => (
           <option key={option} value={option}>
@@ -197,13 +342,13 @@ function FieldInput({
         id={inputId}
         name={field.key}
         required={field.required}
-        defaultValue=""
+        defaultValue={defaultValue}
       >
         <option value="" disabled>
-          Choose yes or no
+          {t("Choose yes or no", "اختر نعم أو لا")}
         </option>
-        <option value="true">Yes</option>
-        <option value="false">No</option>
+        <option value="true">{t("Yes", "نعم")}</option>
+        <option value="false">{t("No", "لا")}</option>
       </select>
     );
   }
@@ -215,6 +360,7 @@ function FieldInput({
       id={inputId}
       name={field.key}
       required={field.required}
+      defaultValue={defaultValue}
       type={
         field.type === "number"
           ? "number"
@@ -227,7 +373,11 @@ function FieldInput({
   );
 }
 
-function formatValue(field: AppField, value: AppRecord[string]) {
+function formatValue(
+  field: AppField,
+  value: AppRecord[string],
+  language: "en" | "ar",
+) {
   if (value === null || value === undefined || value === "") {
     return <span className="muted-value">—</span>;
   }
@@ -243,11 +393,11 @@ function formatValue(field: AppField, value: AppRecord[string]) {
   }
 
   if (field.type === "number" && typeof value === "number") {
-    return new Intl.NumberFormat("en").format(value);
+    return new Intl.NumberFormat(language).format(value);
   }
 
   if (field.type === "date" && typeof value === "string") {
-    return new Intl.DateTimeFormat("en", {
+    return new Intl.DateTimeFormat(language, {
       month: "short",
       day: "numeric",
       year: "numeric",
@@ -263,6 +413,9 @@ function AssistantPanel({
   projectId,
   readOnly,
 }: RendererProps) {
+  const { language } = useAppPreferences();
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<AssistantResponse | null>(null);
   const [error, setError] = useState("");
@@ -281,7 +434,10 @@ function AssistantPanel({
       const response = await fetch(`/api/projects/${projectId}/assistant`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({
+          question,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        }),
       });
       const body = (await response.json()) as
         | AssistantResponse
@@ -309,30 +465,33 @@ function AssistantPanel({
           ✳
         </span>
         <div>
-          <p className="eyebrow">YOUR AI ASSISTANT</p>
-          <h3>{projectId ? "Ask your sources" : "Ready when you are"}</h3>
+          <p className="eyebrow">{t("YOUR AI ASSISTANT", "مساعدك الذكي")}</p>
+          <h3>{projectId ? t("Ask your sources", "اسأل مصادرك") : t("Ready when you are", "أنا جاهز عندما تكون")}</h3>
         </div>
       </div>
       <p className="assistant-copy">
         {projectId
-          ? "Answers use your uploaded documents and include source citations."
+          ? t(
+            "Answers can use your saved records and uploaded documents, with source citations.",
+            "يمكن أن تستند الإجابات إلى سجلاتك ومستنداتك المرفوعة مع الاستشهاد بالمصادر.",
+          )
           : spec.assistantInstructions}
       </p>
       {projectId ? (
         <>
           <form className="assistant-question-form" onSubmit={submitQuestion}>
             <label className="sr-only" htmlFor={`assistant-question-${projectId}`}>
-              Ask a question about your documents
+              {t("Ask a question about your records or documents", "اسأل عن سجلاتك أو مستنداتك")}
             </label>
             <textarea
               id={`assistant-question-${projectId}`}
               maxLength={2000}
               onChange={(event) => setQuestion(event.target.value)}
-              placeholder="Ask about your documents…"
+              placeholder={t("Ask about your records or documents…", "اسأل عن سجلاتك أو مستنداتك…")}
               value={question}
             />
             <button
-              aria-label="Ask assistant"
+              aria-label={t("Ask assistant", "اسأل المساعد")}
               className="assistant-send"
               disabled={asking || question.trim().length < 4}
               type="submit"
@@ -347,14 +506,15 @@ function AssistantPanel({
           )}
           {asking && (
             <p className="assistant-note" role="status">
-              Searching your sources…
+              {t("Searching your sources…", "جارٍ البحث في مصادرك…")}
             </p>
           )}
           {answer && (
             <div className="assistant-answer">
               <p>{answer.answer}</p>
-              {answer.citations.length > 0 && (
-                <div className="citation-list" aria-label="Sources">
+              {(answer.citations.length > 0 ||
+                answer.recordCitations.length > 0) && (
+                <div className="citation-list" aria-label={t("Sources", "المصادر")}>
                   {answer.citations.map((citation) => (
                     <details
                       className="citation-item"
@@ -364,8 +524,20 @@ function AssistantPanel({
                         <span>[{citation.sourceNumber}]</span>
                         {citation.filename}
                         <small>
-                          chars {citation.start}–{citation.end}
+                          {t("chars", "الأحرف")} {citation.start}–{citation.end}
                         </small>
+                      </summary>
+                      <blockquote>{citation.excerpt}</blockquote>
+                    </details>
+                  ))}
+                  {answer.recordCitations.map((citation) => (
+                    <details
+                      className="citation-item"
+                      key={`${citation.recordId}-${citation.sourceNumber}`}
+                    >
+                      <summary>
+                        <span>[{citation.sourceNumber}]</span>
+                        {t("Saved record", "سجل محفوظ")} · {citation.label}
                       </summary>
                       <blockquote>{citation.excerpt}</blockquote>
                     </details>
@@ -375,8 +547,10 @@ function AssistantPanel({
             </div>
           )}
           <p className="assistant-note">
-            Responses use only retrieved text. Verify important details against
-            the source.
+            {t(
+              "Responses use only retrieved data. Verify important details against the cited records or source documents.",
+              "تستخدم الإجابات البيانات المسترجعة فقط. تحقق من التفاصيل المهمة بالرجوع إلى السجلات أو المستندات المستشهد بها.",
+            )}
           </p>
         </>
       ) : (
@@ -385,19 +559,19 @@ function AssistantPanel({
             <span className="assistant-suggestion-mark" aria-hidden="true">
               ↗
             </span>
-            <p>Which {spec.collection.plural} should I look at first?</p>
+            <p>{t("Which", "أي")} {spec.collection.plural} {t("should I look at first?", "ينبغي أن أراجع أولًا؟")}</p>
           </div>
           <div
             className="assistant-disabled"
-            aria-label="Assistant chat not yet connected"
+            aria-label={t("Assistant chat not yet connected", "محادثة المساعد غير متصلة بعد")}
           >
-            <span>Ask about your data…</span>
-            <button aria-label="Assistant chat is not yet available" disabled>
+            <span>{t("Ask about your data…", "اسأل عن بياناتك…")}</span>
+            <button aria-label={t("Assistant chat is not yet available", "محادثة المساعد غير متاحة بعد")} disabled>
               ↑
             </button>
           </div>
           <p className="assistant-note">
-            The guest demo assistant is not connected.
+            {t("The guest demo assistant is not connected.", "مساعد العرض التجريبي غير متصل.")}
           </p>
         </>
       )}
@@ -417,10 +591,16 @@ export function AppRenderer({
   spec,
   records,
   projectId,
+  version = 1,
   readOnly,
   saving,
   onSave,
+  onUpdate,
+  onDelete,
 }: RendererProps) {
+  const { language } = useAppPreferences();
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
   const statusField = spec.collection.fields.find(
     (field) => field.type === "status",
   );
@@ -435,7 +615,10 @@ export function AppRenderer({
     : 0;
 
   return (
-    <section className="generated-app" aria-label={`${spec.title} application`}>
+    <section
+      className="generated-app"
+      aria-label={`${spec.title} ${t("application", "تطبيق")}`}
+    >
       <div className="generated-topbar">
         <div className="generated-app-name">
           <span className="generated-app-mark" aria-hidden="true">
@@ -445,8 +628,8 @@ export function AppRenderer({
         </div>
         <div className="generated-topbar-meta">
           <span className="published-dot" />
-          <span>{readOnly ? "Guest preview" : "Private workspace"}</span>
-          <span className="version-pill">v1</span>
+          <span>{readOnly ? t("Guest preview", "معاينة الضيف") : t("Private workspace", "مساحة عمل خاصة")}</span>
+          <span className="version-pill">v{version}</span>
         </div>
       </div>
 
@@ -457,26 +640,26 @@ export function AppRenderer({
             <h2>{spec.title}</h2>
             <p className="generated-description">{spec.description}</p>
           </div>
-          <div className="generated-avatars" aria-label="Your workspace">
+          <div className="generated-avatars" aria-label={t("Your workspace", "مساحة عملك")}>
             <span>IA</span>
           </div>
         </div>
 
         <div className="stat-row">
           <div className="stat-card">
-            <span className="stat-label">Total {spec.collection.plural}</span>
+            <span className="stat-label">{t("Total", "الإجمالي")} {spec.collection.plural}</span>
             <strong>{records.length.toString().padStart(2, "0")}</strong>
-            <span className="stat-caption">saved records</span>
+            <span className="stat-caption">{t("saved records", "سجلات محفوظة")}</span>
           </div>
           <div className="stat-card">
-            <span className="stat-label">Needs attention</span>
+            <span className="stat-label">{t("Needs attention", "تحتاج إلى متابعة")}</span>
             <strong>{riskCount.toString().padStart(2, "0")}</strong>
-            <span className="stat-caption">based on status</span>
+            <span className="stat-caption">{t("based on status", "حسب الحالة")}</span>
           </div>
           <div className="stat-card stat-card-accent">
-            <span className="stat-label">Live specification</span>
-            <strong>v01</strong>
-            <span className="stat-caption">validated AppSpec</span>
+            <span className="stat-label">{t("Live specification", "المواصفات الحالية")}</span>
+            <strong>v{version.toString().padStart(2, "0")}</strong>
+            <span className="stat-caption">{t("validated AppSpec", "مواصفات معتمدة")}</span>
           </div>
         </div>
 
@@ -492,6 +675,8 @@ export function AppRenderer({
                     readOnly={readOnly}
                     saving={saving}
                     onSave={onSave}
+                    onUpdate={onUpdate}
+                    onDelete={onDelete}
                   />
                 </div>
               );

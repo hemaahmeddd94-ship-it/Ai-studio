@@ -8,6 +8,15 @@ import { withGoogleRateLimitBackoff } from "@/lib/generation/google-retry";
 export const embeddingModelId = "gemini-embedding-001";
 export const embeddingDimensions = 1536;
 
+function getTokenCount(reportedTokens: number, values: string[]) {
+  if (Number.isSafeInteger(reportedTokens) && reportedTokens >= 0) {
+    return reportedTokens;
+  }
+
+  // Gemini embedding responses omit usage metadata.
+  return values.reduce((total, value) => total + Math.ceil(value.length / 4), 0);
+}
+
 function getGeminiEmbeddingModel() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -17,7 +26,7 @@ function getGeminiEmbeddingModel() {
 }
 
 export async function embedTexts(values: string[]) {
-  return withGoogleRateLimitBackoff(() =>
+  const result = await withGoogleRateLimitBackoff(() =>
     embedMany({
       model: getGeminiEmbeddingModel(),
       values,
@@ -31,13 +40,21 @@ export async function embedTexts(values: string[]) {
       },
     }),
   );
+  return {
+    ...result,
+    usage: {
+      ...result.usage,
+      tokens: getTokenCount(result.usage.tokens, values),
+    },
+  };
 }
 
 export async function embedQuestion(value: string) {
+  const values = [value];
   const result = await withGoogleRateLimitBackoff(() =>
     embedMany({
       model: getGeminiEmbeddingModel(),
-      values: [value],
+      values,
       maxRetries: 0,
       providerOptions: {
         google: {
@@ -51,5 +68,8 @@ export async function embedQuestion(value: string) {
   if (!embedding) {
     throw new Error("The embedding provider returned no vector.");
   }
-  return { embedding, tokens: result.usage.tokens };
+  return {
+    embedding,
+    tokens: getTokenCount(result.usage.tokens, values),
+  };
 }

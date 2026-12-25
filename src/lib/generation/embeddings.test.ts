@@ -66,4 +66,18 @@ describe("Gemini document embeddings", () => {
       }),
     );
   });
+
+  it("estimates token usage when Gemini omits embedding usage metadata", async () => {
+    embedManyMock.mockResolvedValue({
+      embeddings: [[0.25, 0.75]],
+      usage: { tokens: Number.NaN },
+    });
+
+    await expect(embedTexts(["12345678"])).resolves.toMatchObject({
+      usage: { tokens: 2 },
+    });
+    await expect(embedQuestion("12345678")).resolves.toMatchObject({
+      tokens: 2,
+    });
+  });
 });

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { Client } from "pg";
-import { demoAppSpec, demoRecords } from "@/lib/app-spec";
+import { demoAppSpec, demoRecords, type AppSpec } from "@/lib/app-spec";
 import { closeDb, getDb, withUserContext } from "@/lib/db";
 import {
   appVersions,
@@ -17,6 +17,7 @@ import {
 const state = vi.hoisted(() => ({
   userId: "",
   providerGenerate: vi.fn(),
+  providerRefine: vi.fn(),
   embedTexts: vi.fn(),
   embedQuestion: vi.fn(),
   generateText: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock("@/lib/generation/provider", async (importOriginal) => ({
   getAppSpecProvider: vi.fn(() => ({
     modelId: "gemini-3.1-flash-lite",
     generate: state.providerGenerate,
+    refine: state.providerRefine,
   })),
   getGeminiLanguageModel: vi.fn(() => ({ modelId: "gemini-3.1-flash-lite" })),
 }));
@@ -49,13 +51,23 @@ vi.mock("ai", async (importOriginal) => ({
 import { GET as getAuditLog } from "@/app/api/audit/route";
 import { POST as resolveApproval } from "@/app/api/approvals/[actionId]/route";
 import { POST as generateApp } from "@/app/api/generate/route";
+import {
+  POST as previewRefinement,
+  PUT as saveRefinement,
+} from "@/app/api/projects/[projectId]/refine/route";
 import { POST as uploadDocument } from "@/app/api/projects/[projectId]/documents/route";
 import { POST as askAssistant } from "@/app/api/projects/[projectId]/assistant/route";
 import { GET as getRecords } from "@/app/api/projects/[projectId]/records/route";
+import {
+  PATCH as updateRecord,
+  DELETE as deleteRecord,
+} from "@/app/api/projects/[projectId]/records/[recordId]/route";
+import { POST as retryDocument } from "@/app/api/projects/[projectId]/documents/[documentId]/retry/route";
 import { proposeRecordAction } from "@/lib/agent-actions";
 import { GoogleRateLimitError } from "@/lib/generation/google-retry";
 import { embeddingDimensions, embeddingModelId } from "@/lib/generation/embeddings";
 import { reembedChunkBatch } from "@/lib/generation/reembed";
+import { reserveGeneration, settleGeneration } from "@/lib/usage";
 
 const databaseEnabled = Boolean(process.env.DATABASE_URL);
 const describeWithDatabase = describe.skipIf(!databaseEnabled);
@@ -103,6 +115,11 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
       promptTokens: 50,
       completionTokens: 25,
     });
+    state.providerRefine.mockReset().mockResolvedValue({
+      spec: demoAppSpec,
+      promptTokens: 50,
+      completionTokens: 25,
+    });
     state.embedTexts.mockReset().mockImplementation(async (values: string[]) => ({
       embeddings: values.map(() => testVector),
       usage: { tokens: 12 },
@@ -129,6 +146,7 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
           .where(eq(usageEvents.userId, state.userId));
       });
     }
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
 
@@ -184,6 +202,145 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
     expect(response.status).toBe(502);
   });
 
+  it("previews refinements without saving and confirms a new immutable version", async () => {
+    const proposal: AppSpec = {
+      ...demoAppSpec,
+      collection: {
+        ...demoAppSpec.collection,
+        fields: [
+          ...demoAppSpec.collection.fields,
+          { key: "notes", label: "Notes", type: "text", required: false },
+        ],
+      },
+    };
+    state.providerRefine.mockResolvedValue({
+      spec: proposal,
+      promptTokens: 30,
+      completionTokens: 40,
+    });
+
+    const preview = await previewRefinement(
+      request(`/api/projects/${projectId}/refine`, {
+        prompt: "Add optional notes to each renewal",
+      }),
+      { params: Promise.resolve({ projectId }) },
+    );
+    const previewBody = await preview.json();
+    expect(preview.status).toBe(200);
+    expect(previewBody.compatible).toBe(true);
+    expect(
+      await withUserContext(state.userId, async (transaction) =>
+        transaction
+          .select({ version: appVersions.version })
+          .from(appVersions)
+          .where(eq(appVersions.projectId, projectId)),
+      ),
+    ).toHaveLength(1);
+
+    const saved = await saveRefinement(
+      request(`/api/projects/${projectId}/refine`, {
+        spec: previewBody.spec,
+        expectedVersion: previewBody.expectedVersion,
+      }),
+      { params: Promise.resolve({ projectId }) },
+    );
+    expect(saved.status).toBe(200);
+    expect((await saved.json()).version).toBe(2);
+    expect(
+      await withUserContext(state.userId, async (transaction) =>
+        transaction
+          .select({ version: appVersions.version })
+          .from(appVersions)
+          .where(eq(appVersions.projectId, projectId)),
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("rejects incompatible refinements and keeps the active version unchanged", async () => {
+    state.providerRefine.mockResolvedValue({
+      spec: {
+        ...demoAppSpec,
+        collection: {
+          ...demoAppSpec.collection,
+          fields: demoAppSpec.collection.fields.filter(
+            (field) => field.key !== "company",
+          ),
+        },
+      },
+      promptTokens: 30,
+      completionTokens: 40,
+    });
+
+    const preview = await previewRefinement(
+      request(`/api/projects/${projectId}/refine`, {
+        prompt: "Remove the company field",
+      }),
+      { params: Promise.resolve({ projectId }) },
+    );
+    const result = await preview.json();
+
+    expect(preview.status).toBe(200);
+    expect(result.compatible).toBe(false);
+    expect(result.problems.join(" ")).toContain("Company");
+    const save = await saveRefinement(
+      request(`/api/projects/${projectId}/refine`, {
+        spec: result.spec,
+        expectedVersion: result.expectedVersion,
+      }),
+      { params: Promise.resolve({ projectId }) },
+    );
+    expect(save.status).toBe(409);
+    const versions = await withUserContext(state.userId, async (transaction) =>
+      transaction
+        .select({ version: appVersions.version })
+        .from(appVersions)
+        .where(eq(appVersions.projectId, projectId)),
+    );
+    expect(versions.map((version) => version.version)).toEqual([1]);
+  });
+
+  it("validates, edits, and confirms deletion of owned records", async () => {
+    const created = await withUserContext(state.userId, async (transaction) =>
+      transaction
+        .insert(records)
+        .values({
+          projectId,
+          userId: state.userId,
+          data: demoRecords[0]!,
+        })
+        .returning({ id: records.id }),
+    );
+    const recordId = created[0]!.id;
+    const changed = { ...demoRecords[0]!, company: "Updated account" };
+
+    const update = await updateRecord(
+      request(`/api/projects/${projectId}/records/${recordId}`, changed),
+      { params: Promise.resolve({ projectId, recordId }) },
+    );
+    expect(update.status).toBe(200);
+    expect((await update.json()).record.data.company).toBe("Updated account");
+
+    const invalidUpdate = await updateRecord(
+      request(`/api/projects/${projectId}/records/${recordId}`, {
+        ...changed,
+        unexpected: "value",
+      }),
+      { params: Promise.resolve({ projectId, recordId }) },
+    );
+    expect(invalidUpdate.status).toBe(400);
+
+    const unconfirmed = await deleteRecord(
+      request(`/api/projects/${projectId}/records/${recordId}`, {}),
+      { params: Promise.resolve({ projectId, recordId }) },
+    );
+    expect(unconfirmed.status).toBe(400);
+    const removed = await deleteRecord(
+      request(`/api/projects/${projectId}/records/${recordId}`, { confirm: true }),
+      { params: Promise.resolve({ projectId, recordId }) },
+    );
+    expect(removed.status).toBe(204);
+  });
+
   it("returns a clear 429 and releases an unbilled rate-limit reservation", async () => {
     const day = new Date().toISOString().slice(0, 10);
     const [budgetBefore] = await getDb()
@@ -215,6 +372,143 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
       Number(budgetBefore?.reservedCostUsd ?? 0),
       6,
     );
+  });
+
+  it("excludes unbilled failures, ignores in-flight attempts, and expires stale reservations", async () => {
+    const now = new Date();
+    const recent = new Date(now.getTime() - 5 * 60 * 1000);
+    const stale = new Date("2000-01-01T00:00:00.000Z");
+    const staleDay = stale.toISOString().slice(0, 10);
+    const staleReservationCost = "0.250000";
+    const [budgetBefore] = await getDb()
+      .select({ reservedCostUsd: dailyBudgets.reservedCostUsd })
+      .from(dailyBudgets)
+      .where(eq(dailyBudgets.day, staleDay));
+
+    await getDb()
+      .insert(dailyBudgets)
+      .values({ day: staleDay, reservedCostUsd: staleReservationCost })
+      .onConflictDoUpdate({
+        target: dailyBudgets.day,
+        set: {
+          reservedCostUsd: sql`${dailyBudgets.reservedCostUsd} + ${staleReservationCost}`,
+        },
+      });
+
+    let reservation: Awaited<ReturnType<typeof reserveGeneration>> | undefined;
+    try {
+      await withUserContext(state.userId, async (transaction) => {
+        await transaction.insert(usageEvents).values([
+          ...Array.from({ length: 4 }, () => ({
+            userId: state.userId,
+            status: "failed",
+            model: "billable-recent-failure",
+            estimatedCostUsd: "0.010000",
+            createdAt: recent,
+          })),
+          {
+            userId: state.userId,
+            status: "failed",
+            model: "unbilled-429",
+            estimatedCostUsd: "0.000000",
+            createdAt: recent,
+          },
+          {
+            userId: state.userId,
+            status: "reserved",
+            model: "in-flight",
+            estimatedCostUsd: "0.100000",
+            createdAt: recent,
+          },
+          {
+            userId: state.userId,
+            status: "failed",
+            model: "outside-window-failure",
+            estimatedCostUsd: "0.010000",
+            createdAt: stale,
+          },
+          {
+            userId: state.userId,
+            status: "reserved",
+            model: "stale-reservation",
+            estimatedCostUsd: staleReservationCost,
+            createdAt: stale,
+          },
+        ]);
+      });
+
+      reservation = await reserveGeneration(
+        state.userId,
+        "gemini-3.1-flash-lite",
+      );
+      expect(reservation.ok).toBe(true);
+      if (!reservation.ok) {
+        return;
+      }
+
+      const [expired] = await withUserContext(state.userId, async (transaction) =>
+        transaction
+          .select({
+            status: usageEvents.status,
+            cost: usageEvents.estimatedCostUsd,
+          })
+          .from(usageEvents)
+          .where(eq(usageEvents.model, "stale-reservation")),
+      );
+      const [budgetAfterExpiration] = await getDb()
+        .select({ reservedCostUsd: dailyBudgets.reservedCostUsd })
+        .from(dailyBudgets)
+        .where(eq(dailyBudgets.day, staleDay));
+
+      expect(expired).toEqual({ status: "failed", cost: "0.000000" });
+      expect(Number(budgetAfterExpiration?.reservedCostUsd ?? 0)).toBeCloseTo(
+        Number(budgetBefore?.reservedCostUsd ?? 0),
+        6,
+      );
+    } finally {
+      if (reservation?.ok) {
+        await settleGeneration({
+          userId: state.userId,
+          eventId: reservation.eventId,
+          day: reservation.day,
+          reservedCostUsd: reservation.reservedCostUsd,
+          status: "failed",
+          releaseReservation: true,
+        });
+      }
+      if (budgetBefore) {
+        await getDb()
+          .update(dailyBudgets)
+          .set({ reservedCostUsd: budgetBefore.reservedCostUsd })
+          .where(eq(dailyBudgets.day, staleDay));
+      } else {
+        await getDb()
+          .delete(dailyBudgets)
+          .where(eq(dailyBudgets.day, staleDay));
+      }
+    }
+  });
+
+  it("limits only billable failures within the rolling hour", async () => {
+    const recent = new Date(Date.now() - 5 * 60 * 1000);
+    await withUserContext(state.userId, async (transaction) => {
+      await transaction.insert(usageEvents).values(
+        Array.from({ length: 5 }, () => ({
+          userId: state.userId,
+          status: "failed",
+          model: "billable-recent-failure",
+          estimatedCostUsd: "0.010000",
+          createdAt: recent,
+        })),
+      );
+    });
+
+    await expect(
+      reserveGeneration(state.userId, "gemini-3.1-flash-lite"),
+    ).resolves.toMatchObject({
+      ok: false,
+      reason: "failed_attempt_limit",
+    });
   });
 
   it("rejects generation when the monthly account quota is exhausted", async () => {
@@ -270,6 +564,7 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
         .innerJoin(documents, eq(documents.id, documentChunks.documentId))
         .where(eq(documents.id, uploaded.id));
     });
+
     const client = new Client({ connectionString: process.env.DATABASE_URL });
     await client.connect();
     try {
@@ -281,6 +576,7 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
     const answer = await askAssistant(
       request(`/api/projects/${projectId}/assistant`, {
         question: "When does the Acme contract renew?",
+        timeZone: "UTC",
       }),
       { params: Promise.resolve({ projectId }) },
     );
@@ -304,6 +600,179 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
           .where(eq(documentChunks.documentId, uploaded.id)),
     );
     expect(reembeddedChunk?.embeddingModel).toBe(embeddingModelId);
+  });
+
+  it("retries failed document indexing from its private stored text", async () => {
+    const apiKey = "test-gemini-api-key";
+    vi.stubEnv("GEMINI_API_KEY", apiKey);
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    state.embedTexts.mockRejectedValueOnce(
+      Object.assign(new Error("HTTP response"), {
+        statusCode: 403,
+        responseBody: JSON.stringify({
+          error: {
+            code: 403,
+            message: `API key rejected: ${apiKey}`,
+            status: "PERMISSION_DENIED",
+          },
+        }),
+      }),
+    );
+    const upload = await uploadDocument(
+      request(`/api/projects/${projectId}/documents`, {
+        filename: "retry.txt",
+        text: "Retry this private document without uploading it again.",
+      }),
+      { params: Promise.resolve({ projectId }) },
+    );
+    expect(upload.status).toBe(502);
+    const failedDocument = (await upload.json()).document;
+    expect(failedDocument.status).toBe("failed");
+    const providerEvent = errorLog.mock.calls
+      .map(([entry]) => JSON.parse(String(entry)) as {
+        provider?: string;
+        providerCode?: number;
+        providerMessage?: string;
+        providerStatus?: string;
+        statusCode?: number;
+      })
+      .find((event) => event.provider === "gemini");
+    expect(providerEvent).toMatchObject({
+      providerMessage: "API key rejected: [REDACTED_API_KEY]",
+      providerCode: 403,
+      providerStatus: "PERMISSION_DENIED",
+      statusCode: 403,
+    });
+    expect(String(errorLog.mock.calls)).not.toContain(apiKey);
+    errorLog.mockRestore();
+
+    const retry = await retryDocument(
+      request(
+        `/api/projects/${projectId}/documents/${failedDocument.id}/retry`,
+        {},
+      ),
+      { params: Promise.resolve({ projectId, documentId: failedDocument.id }) },
+    );
+    expect(retry.status).toBe(200);
+    expect((await retry.json()).document).toMatchObject({
+      id: failedDocument.id,
+      status: "ready",
+      chunkCount: 1,
+      canRetry: false,
+    });
+    const [savedDocument] = await withUserContext(state.userId, async (transaction) =>
+      transaction
+        .select({ sourceText: documents.sourceText })
+        .from(documents)
+        .where(eq(documents.id, failedDocument.id)),
+    );
+    expect(savedDocument?.sourceText).toBeNull();
+  });
+
+  it("answers from relevant saved records and returns record attribution", async () => {
+    await withUserContext(state.userId, async (transaction) => {
+      await transaction.insert(records).values({
+        projectId,
+        userId: state.userId,
+        data: demoRecords[2]!,
+      });
+    });
+    state.generateText.mockResolvedValue({
+      output: { answer: "Kindred Health is at risk.", sourceNumbers: [1] },
+      usage: { inputTokens: 25, outputTokens: 9 },
+    });
+
+    const response = await askAssistant(
+      request(`/api/projects/${projectId}/assistant`, {
+        question: "Which company is at risk?",
+        timeZone: "UTC",
+      }),
+      { params: Promise.resolve({ projectId }) },
+    );
+    const result = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(result.recordCitations).toHaveLength(1);
+    expect(result.recordCitations[0]).toMatchObject({
+      label: "Kindred Health",
+      excerpt: expect.stringContaining("Health: At risk"),
+    });
+    expect(state.generateText.mock.calls.at(-1)?.[0].system).toContain(
+      "bounded style/task guidance",
+    );
+  });
+
+  it("answers from saved records without documents or query embeddings", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-25T08:00:00.000Z"));
+    try {
+      const renewalDate = "2026-12-25";
+      await withUserContext(state.userId, async (transaction) => {
+        await transaction.insert(records).values({
+          projectId,
+          userId: state.userId,
+          data: {
+            company: "Acme Account",
+            owner: "Test Owner",
+            value: 91_000,
+            renewal_date: renewalDate,
+            status: "On track",
+          },
+        });
+        const savedDocuments = await transaction
+          .select({ id: documents.id })
+          .from(documents)
+          .where(eq(documents.projectId, projectId));
+        expect(savedDocuments).toHaveLength(0);
+      });
+      state.embedQuestion.mockClear();
+      state.generateText.mockResolvedValue({
+        output: {
+          answer: `Acme Account renews on ${renewalDate} with a contract value of $91,000.`,
+          sourceNumbers: [1],
+        },
+        usage: { inputTokens: 25, outputTokens: 9 },
+      });
+
+      const response = await askAssistant(
+        request(`/api/projects/${projectId}/assistant`, {
+          question: "Which accounts renew this month?",
+          timeZone: "America/Los_Angeles",
+        }),
+        { params: Promise.resolve({ projectId }) },
+      );
+      const result = await response.json();
+      const generation = state.generateText.mock.calls.at(-1)?.[0];
+
+      expect(response.status).toBe(200);
+      expect(result.answer).toContain("Acme Account");
+      expect(result.recordCitations).toHaveLength(1);
+      expect(result.recordCitations[0].excerpt).toContain(
+        "Renewal date: 2026-12-25",
+      );
+      expect(generation?.system).toContain(
+        "current date in the user's time zone (America/Los_Angeles) is 2026-12-25",
+      );
+      expect(generation?.prompt).toContain("Renewal date: 2026-12-25");
+      expect(state.embedQuestion).not.toHaveBeenCalled();
+      expect(state.generateText).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects an invalid browser time zone", async () => {
+    const response = await askAssistant(
+      request(`/api/projects/${projectId}/assistant`, {
+        question: "Which accounts renew this month?",
+        timeZone: "Not/A-Real-Time-Zone",
+      }),
+      { params: Promise.resolve({ projectId }) },
+    );
+
+    expect(response.status).toBe(400);
+    expect(state.generateText).not.toHaveBeenCalled();
+    expect(state.embedQuestion).not.toHaveBeenCalled();
   });
 
   it("runs the MCP record proposal through approval, rejection, and audit", async () => {
@@ -390,7 +859,7 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
           userId: state.userId,
           status: "failed",
           model: "gemini-3.1-flash-lite",
-          estimatedCostUsd: "0",
+          estimatedCostUsd: "0.010000",
         })),
       );
     });
