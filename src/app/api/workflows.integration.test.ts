@@ -146,6 +146,7 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
           .where(eq(usageEvents.userId, state.userId));
       });
     }
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
 
@@ -602,7 +603,21 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
   });
 
   it("retries failed document indexing from its private stored text", async () => {
-    state.embedTexts.mockRejectedValueOnce(new Error("temporary test failure"));
+    const apiKey = "test-gemini-api-key";
+    vi.stubEnv("GEMINI_API_KEY", apiKey);
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    state.embedTexts.mockRejectedValueOnce(
+      Object.assign(new Error("HTTP response"), {
+        statusCode: 403,
+        responseBody: JSON.stringify({
+          error: {
+            code: 403,
+            message: `API key rejected: ${apiKey}`,
+            status: "PERMISSION_DENIED",
+          },
+        }),
+      }),
+    );
     const upload = await uploadDocument(
       request(`/api/projects/${projectId}/documents`, {
         filename: "retry.txt",
@@ -613,6 +628,23 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
     expect(upload.status).toBe(502);
     const failedDocument = (await upload.json()).document;
     expect(failedDocument.status).toBe("failed");
+    const providerEvent = errorLog.mock.calls
+      .map(([entry]) => JSON.parse(String(entry)) as {
+        provider?: string;
+        providerCode?: number;
+        providerMessage?: string;
+        providerStatus?: string;
+        statusCode?: number;
+      })
+      .find((event) => event.provider === "gemini");
+    expect(providerEvent).toMatchObject({
+      providerMessage: "API key rejected: [REDACTED_API_KEY]",
+      providerCode: 403,
+      providerStatus: "PERMISSION_DENIED",
+      statusCode: 403,
+    });
+    expect(String(errorLog.mock.calls)).not.toContain(apiKey);
+    errorLog.mockRestore();
 
     const retry = await retryDocument(
       request(

@@ -3,7 +3,10 @@ import { withUserContext } from "@/lib/db";
 import { documentChunks, documents } from "@/lib/db/schema";
 import { embedTexts, embeddingModelId } from "@/lib/generation/embeddings";
 import { GoogleRateLimitError } from "@/lib/generation/google-retry";
-import { reportOperationalError } from "@/lib/operational";
+import {
+  reportGeminiProviderError,
+  reportOperationalError,
+} from "@/lib/operational";
 import { chunkDocument } from "@/lib/documents";
 import { reserveGeneration, settleGeneration } from "@/lib/usage";
 
@@ -51,6 +54,7 @@ export async function processDocument(input: ProcessDocumentInput) {
     };
   }
 
+  let persistingEmbeddings = false;
   try {
     const { embeddings, usage } = await embedTexts(
       chunks.map((chunk) => chunk.content),
@@ -59,6 +63,7 @@ export async function processDocument(input: ProcessDocumentInput) {
       throw new Error("The embedding provider returned an incomplete result.");
     }
 
+    persistingEmbeddings = true;
     await settleGeneration({
       userId: input.userId,
       eventId: reservation.eventId,
@@ -102,7 +107,18 @@ export async function processDocument(input: ProcessDocumentInput) {
     };
   } catch (error) {
     const rateLimited = error instanceof GoogleRateLimitError;
-    reportOperationalError(rateLimited ? "gemini_rate_limit" : "application", error);
+    if (persistingEmbeddings) {
+      reportOperationalError(
+        rateLimited ? "gemini_rate_limit" : "application",
+        error,
+        { operation: "document_persistence" },
+      );
+    } else {
+      reportGeminiProviderError(
+        rateLimited ? "gemini_rate_limit" : "application",
+        error,
+      );
+    }
     try {
       await settleGeneration({
         userId: input.userId,

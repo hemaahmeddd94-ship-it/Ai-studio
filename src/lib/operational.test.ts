@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  reportGeminiProviderError,
   reportOperationalError,
   reportUnhandledRequestError,
 } from "@/lib/operational";
@@ -7,6 +8,7 @@ import {
 describe("safe operational error reporting", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   it("reports categories and error metadata without exception messages", () => {
@@ -53,5 +55,37 @@ describe("safe operational error reporting", () => {
     expect(categoryEvent.category).toBe("database");
     expect(requestEvent.route).toBe("/api/projects/[projectId]/records");
     expect(String(log.mock.calls)).not.toContain("private query data");
+  });
+
+  it("logs provider response messages while redacting API keys", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const apiKey = "test-gemini-api-key";
+    vi.stubEnv("GEMINI_API_KEY", apiKey);
+    const error = Object.assign(new Error("HTTP response"), {
+      statusCode: 403,
+      responseBody: JSON.stringify({
+        error: {
+          code: 403,
+          message: `API key rejected: ${apiKey}`,
+          status: "PERMISSION_DENIED",
+        },
+      }),
+    });
+
+    reportGeminiProviderError("application", error);
+
+    const event = JSON.parse(String(log.mock.calls[0]?.[0])) as {
+      provider: string;
+      providerMessage: string;
+      statusCode: number;
+    };
+    expect(event).toMatchObject({
+      provider: "gemini",
+      providerMessage: "API key rejected: [REDACTED_API_KEY]",
+      providerCode: 403,
+      providerStatus: "PERMISSION_DENIED",
+      statusCode: 403,
+    });
+    expect(String(log.mock.calls[0]?.[0])).not.toContain(apiKey);
   });
 });
