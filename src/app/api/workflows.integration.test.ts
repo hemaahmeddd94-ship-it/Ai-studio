@@ -752,7 +752,7 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
           userId: state.userId,
           status: "failed",
           model: "gemini-3.1-flash-lite",
-          estimatedCostUsd: "0",
+          estimatedCostUsd: "0.010000",
         })),
       );
     });
