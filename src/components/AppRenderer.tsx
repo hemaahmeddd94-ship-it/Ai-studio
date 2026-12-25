@@ -407,7 +407,10 @@ function AssistantPanel({
       const response = await fetch(`/api/projects/${projectId}/assistant`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({
+          question,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        }),
       });
       const body = (await response.json()) as
         | AssistantResponse

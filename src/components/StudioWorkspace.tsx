@@ -866,7 +866,11 @@ export function StudioWorkspace() {
                           <span>{version.title}</span>
                           {version.createdAt && (
                             <time dateTime={version.createdAt}>
-                              {new Date(version.createdAt).toLocaleString()}
+                              {new Intl.DateTimeFormat("en-US", {
+                                dateStyle: "medium",
+                                timeStyle: "short",
+                                timeZone: "UTC",
+                              }).format(new Date(version.createdAt))}
                             </time>
                           )}
                         </li>

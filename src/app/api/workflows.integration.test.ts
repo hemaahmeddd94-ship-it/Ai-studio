@@ -575,6 +575,7 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
     const answer = await askAssistant(
       request(`/api/projects/${projectId}/assistant`, {
         question: "When does the Acme contract renew?",
+        timeZone: "UTC",
       }),
       { params: Promise.resolve({ projectId }) },
     );
@@ -652,6 +653,7 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
     const response = await askAssistant(
       request(`/api/projects/${projectId}/assistant`, {
         question: "Which company is at risk?",
+        timeZone: "UTC",
       }),
       { params: Promise.resolve({ projectId }) },
     );
@@ -666,6 +668,79 @@ describeWithDatabase("API workflows with mocked Gemini services", () => {
     expect(state.generateText.mock.calls.at(-1)?.[0].system).toContain(
       "bounded style/task guidance",
     );
+  });
+
+  it("answers from saved records without documents or query embeddings", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-25T08:00:00.000Z"));
+    try {
+      const renewalDate = "2026-12-25";
+      await withUserContext(state.userId, async (transaction) => {
+        await transaction.insert(records).values({
+          projectId,
+          userId: state.userId,
+          data: {
+            company: "Acme Account",
+            owner: "Test Owner",
+            value: 91_000,
+            renewal_date: renewalDate,
+            status: "On track",
+          },
+        });
+        const savedDocuments = await transaction
+          .select({ id: documents.id })
+          .from(documents)
+          .where(eq(documents.projectId, projectId));
+        expect(savedDocuments).toHaveLength(0);
+      });
+      state.embedQuestion.mockClear();
+      state.generateText.mockResolvedValue({
+        output: {
+          answer: `Acme Account renews on ${renewalDate} with a contract value of $91,000.`,
+          sourceNumbers: [1],
+        },
+        usage: { inputTokens: 25, outputTokens: 9 },
+      });
+
+      const response = await askAssistant(
+        request(`/api/projects/${projectId}/assistant`, {
+          question: "Which accounts renew this month?",
+          timeZone: "America/Los_Angeles",
+        }),
+        { params: Promise.resolve({ projectId }) },
+      );
+      const result = await response.json();
+      const generation = state.generateText.mock.calls.at(-1)?.[0];
+
+      expect(response.status).toBe(200);
+      expect(result.answer).toContain("Acme Account");
+      expect(result.recordCitations).toHaveLength(1);
+      expect(result.recordCitations[0].excerpt).toContain(
+        "Renewal date: 2026-12-25",
+      );
+      expect(generation?.system).toContain(
+        "current date in the user's time zone (America/Los_Angeles) is 2026-12-25",
+      );
+      expect(generation?.prompt).toContain("Renewal date: 2026-12-25");
+      expect(state.embedQuestion).not.toHaveBeenCalled();
+      expect(state.generateText).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects an invalid browser time zone", async () => {
+    const response = await askAssistant(
+      request(`/api/projects/${projectId}/assistant`, {
+        question: "Which accounts renew this month?",
+        timeZone: "Not/A-Real-Time-Zone",
+      }),
+      { params: Promise.resolve({ projectId }) },
+    );
+
+    expect(response.status).toBe(400);
+    expect(state.generateText).not.toHaveBeenCalled();
+    expect(state.embedQuestion).not.toHaveBeenCalled();
   });
 
   it("runs the MCP record proposal through approval, rejection, and audit", async () => {
