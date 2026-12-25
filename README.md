@@ -1,2 +1,84 @@
-# Ai-studio
-AI platform that generates its UI from your request, with multi-model support and MCP.
+# AI Studio
+
+AI Studio turns a plain-language request into a versioned internal tool. The generated interface is validated against a Zod `AppSpec` and rendered from an allowlisted component registry—model output is never executed as code or SQL.
+
+Built by **Ibrahim Ahmed Ibrahim Eissa** · [GitHub](https://github.com/IbrahimAhmed94i) · [LinkedIn](https://www.linkedin.com/in/ibrahim-ahmed-a277a337b)
+
+## What works today
+
+- English UI with an Arabic/RTL home-screen toggle, responsive layout, light/dark themes, prompt examples, and a read-only guest demo.
+- Email/password accounts and private projects.
+- One OpenAI provider behind an `AppSpecProvider` interface. Structured model output is validated before it can be saved.
+- Version 1 project specs and validated, PostgreSQL-backed records.
+- PostgreSQL row-level security on user-owned projects, versions, records, documents, actions, usage, and MCP credentials.
+- Monthly per-account generation quotas and a serialized global daily **estimated-cost** budget.
+- An allowlisted table/form component registry. No model-generated source code or SQL.
+- Text/Markdown ingestion, pgvector retrieval, and assistant answers with quoted source passages and source offsets.
+- MCP tools/resources with one-time bearer credentials, record proposals, approval inbox, and audit history.
+- A deterministic 20-case app-spec evaluation suite.
+
+Public sharing, role/organization management, MCP Apps, voice/image input, and billing are not implemented. The in-app assistant only answers from uploaded documents; record data is not sent to the model as chat context.
+
+## Run locally
+
+Requirements: Node.js 20.9 or newer, npm, Docker (or PostgreSQL 17 with the `vector` extension available).
+
+1. Install packages:
+
+   ```sh
+   npm ci
+   ```
+
+2. Start PostgreSQL with pgvector and a separate, non-owner app role:
+
+   ```sh
+   docker compose up -d db
+   ```
+
+3. Copy `.env.example` to `.env.local`. Generate a new Better Auth secret with `openssl rand -base64 32`, and set `OPENAI_API_KEY` to your own key. Model and embedding requests can incur provider charges.
+
+4. Apply the schema using the migration-only database role, then load the read-only guest demo using the restricted application role:
+
+   ```sh
+   npm run db:migrate
+   npm run db:seed
+   ```
+
+   Keep `MIGRATION_DATABASE_URL` restricted to deployment/migration jobs. The app connects with the non-owner `DATABASE_URL` role so PostgreSQL RLS is enforced even if migrations run as the database owner.
+
+5. Start the app:
+
+   ```sh
+   npm run dev
+   ```
+
+Open [http://localhost:3000](http://localhost:3000). Create an account to generate apps and save records; the guest demo is read-only.
+
+## Environment
+
+See [.env.example](./.env.example). `DATABASE_URL`, `BETTER_AUTH_SECRET`, and `BETTER_AUTH_URL` are required for database and account operations. `MIGRATION_DATABASE_URL` is recommended for schema migrations. `OPENAI_API_KEY` is required for app generation, document embeddings, and RAG answers. The input/output cost rates are conservative estimates used for admission control; set them for the selected model and review provider billing separately. There is no billing integration.
+
+## Engineering
+
+```sh
+npm run typecheck
+npm run lint
+npm test
+npm run test:db # after applying migrations to a local database
+npm run build
+```
+
+PostgreSQL RLS is applied to user-owned application data. API queries set a transaction-local `app.user_id` from the authenticated Better Auth session; the guest endpoint uses a fixed demo identity and only exposes read operations. The runtime database credential must remain server-only and should be a restricted, managed, pooled Postgres credential in production.
+
+`src/lib/db/migrations` contains the checked-in migrations. To update the typed schema, edit `src/lib/db/schema.ts`, run `npm run db:generate`, review the generated SQL, and add any required RLS policies before applying it.
+
+## Current limits
+
+- The guest app is seeded in Postgres and cannot be modified.
+- Arabic localization currently covers the home screen; app and account flows remain in English.
+- Account creation is email/password without email verification or password reset delivery; configure a trusted email service before production.
+- Sharing/public publishing and version editing are not exposed yet. Generated project specs currently start at v1.
+- The assistant uses only retrieved document chunks; it does not treat prompts or documents as authorization and does not directly mutate records.
+- MCP credentials are account-wide and scoped to read app/record data plus proposing records for human review. Revoke credentials you no longer need.
+- `npm run evals` performs 20 live OpenAI requests. It requires the database and `OPENAI_API_KEY`, consumes the global estimated-cost budget, and may incur provider charges.
+- Quotas are enforced server-side per account and globally by a daily estimated-cost reservation. The estimate is only as accurate as the selected model's configured token rates and is not a hard limit on a provider's billed amount.
