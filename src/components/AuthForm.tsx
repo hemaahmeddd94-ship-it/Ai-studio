@@ -4,8 +4,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { authClient } from "@/lib/auth-client";
+import { BrandMark } from "@/components/BrandMark";
+import {
+  localized,
+  PreferenceControls,
+  useAppPreferences,
+} from "@/components/AppPreferences";
 
 export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
+  const { language } = useAppPreferences();
   const router = useRouter();
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -32,15 +39,26 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
           password,
         });
         if (result.error) {
-          setError(result.error.message ?? "Your account could not be created.");
+          setError(
+            result.error.message ??
+              t("Your account could not be created.", "تعذر إنشاء حسابك."),
+          );
           return;
         }
-        setSuccess("Your account is ready. Check your email to verify it before signing in.");
+        setSuccess(
+          t(
+            "Your account is ready. Check your email to verify it before signing in.",
+            "حسابك جاهز. تحقق من بريدك الإلكتروني قبل تسجيل الدخول.",
+          ),
+        );
         return;
       } else {
         const result = await authClient.signIn.email({ email, password });
         if (result.error) {
-          setError(result.error.message ?? "Those sign-in details were not accepted.");
+          setError(
+            result.error.message ??
+              t("Those sign-in details were not accepted.", "بيانات تسجيل الدخول غير صحيحة."),
+          );
           return;
         }
       }
@@ -51,7 +69,7 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
       setError(
         authError instanceof Error
           ? authError.message
-          : "Authentication is temporarily unavailable.",
+          : t("Authentication is temporarily unavailable.", "المصادقة غير متاحة مؤقتًا."),
       );
     } finally {
       setPending(false);
@@ -68,14 +86,22 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
         callbackURL: "/",
       });
       if (result.error) {
-        throw new Error(result.error.message ?? "A verification email could not be sent.");
+        throw new Error(
+          result.error.message ??
+            t("A verification email could not be sent.", "تعذر إرسال رسالة التحقق."),
+        );
       }
-      setSuccess("If that address needs verification, a new link has been sent.");
+      setSuccess(
+        t(
+          "If that address needs verification, a new link has been sent.",
+          "إذا كان هذا العنوان يحتاج إلى تحقق، فسيُرسل رابط جديد.",
+        ),
+      );
     } catch (authError) {
       setError(
         authError instanceof Error
           ? authError.message
-          : "A verification email could not be sent.",
+          : t("A verification email could not be sent.", "تعذر إرسال رسالة التحقق."),
       );
     } finally {
       setPending(false);
@@ -83,67 +109,70 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
   }
 
   const isSignUp = mode === "sign-up";
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
 
   return (
-    <main className="auth-shell">
-      <Link className="brand auth-brand" href="/">
-        <span className="brand-mark" aria-hidden="true">
-          <span /><span /><span /><span />
-        </span>
-        <span>
-          <strong>AI Studio</strong>
-          <small>APP BUILDER</small>
-        </span>
-      </Link>
+    <main className="auth-shell" id="main-content" tabIndex={-1}>
+      <header className="page-brand-row">
+        <Link className="brand auth-brand" href="/">
+          <BrandMark />
+          <span>
+            <strong>AI Studio</strong>
+            <small>{t("APP BUILDER", "منشئ التطبيقات")}</small>
+          </span>
+        </Link>
+        <PreferenceControls />
+      </header>
       <section className="auth-card">
         <Link className="auth-back" href="/">
-          <span aria-hidden="true">←</span> Back to AI Studio
+          <span aria-hidden="true">←</span> {t("Back to AI Studio", "العودة إلى AI Studio")}
         </Link>
         <span className="auth-spark" aria-hidden="true">✳</span>
-        <p className="eyebrow">{isSignUp ? "YOUR PRIVATE WORKSPACE" : "WELCOME BACK"}</p>
-        <h1>{isSignUp ? "Make room for better work." : "Pick up where you left off."}</h1>
+        <p className="eyebrow">{isSignUp ? t("YOUR PRIVATE WORKSPACE", "مساحة عملك الخاصة") : t("WELCOME BACK", "مرحبًا بعودتك")}</p>
+        <h1>{isSignUp ? t("Make room for better work.", "أفسح المجال لعمل أفضل.") : t("Pick up where you left off.", "تابع من حيث توقفت.")}</h1>
         <p className="auth-intro">
           {isSignUp
-            ? "Create an account to generate tools and save your app data privately."
-            : "Sign in to open your apps and saved records."}
+            ? t("Create an account to generate tools and save your app data privately.", "أنشئ حسابًا لبناء الأدوات وحفظ بيانات تطبيقاتك بأمان.")
+            : t("Sign in to open your apps and saved records.", "سجّل الدخول لفتح تطبيقاتك وسجلاتك المحفوظة.")}
         </p>
 
         <form className="auth-form" onSubmit={submit}>
           {isSignUp && (
             <label className="field-label">
-              <span>Your name</span>
+              <span>{t("Your name", "اسمك")}</span>
               <input
                 autoComplete="name"
                 className="field-input"
                 maxLength={80}
                 minLength={2}
                 name="name"
-                placeholder="Ibrahim Ahmed"
+                placeholder={t("Your name", "اسمك")}
                 required
               />
             </label>
           )}
           <label className="field-label">
-            <span>Email address</span>
+            <span>{t("Email address", "البريد الإلكتروني")}</span>
             <input
               autoComplete="email"
               className="field-input"
               maxLength={254}
               name="email"
               onChange={(event) => setEmail(event.target.value)}
-              placeholder="you@company.com"
+              placeholder="you@example.com"
               required
               type="email"
             />
           </label>
           <label className="field-label">
-            <span>Password</span>
+            <span>{t("Password", "كلمة المرور")}</span>
             <input
               autoComplete={isSignUp ? "new-password" : "current-password"}
               className="field-input"
               minLength={8}
               name="password"
-              placeholder={isSignUp ? "At least 8 characters" : "Your password"}
+              placeholder={isSignUp ? t("At least 8 characters", "٨ أحرف على الأقل") : t("Your password", "كلمة المرور")}
               required
               type="password"
             />
@@ -152,39 +181,41 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
           {success && <p className="auth-success" role="status">{success}</p>}
           <button className="button button-primary auth-submit" disabled={pending}>
             {pending
-              ? "One moment…"
+              ? t("One moment…", "لحظة من فضلك…")
               : isSignUp
-                ? "Create my account"
-                : "Sign in"}
+                ? t("Create my account", "إنشاء حسابي")
+                : t("Sign in", "تسجيل الدخول")}
             {!pending && <span aria-hidden="true">↗</span>}
           </button>
         </form>
         {!isSignUp && (
           <div className="auth-extra-actions">
-            <Link href="/forgot-password">Forgot your password?</Link>
+            <Link href="/forgot-password">{t("Forgot your password?", "هل نسيت كلمة المرور؟")}</Link>
             <button
               className="text-button"
               disabled={pending || !email}
               onClick={() => void resendVerification()}
               type="button"
             >
-              Resend verification email
+              {t("Resend verification email", "إعادة إرسال رسالة التحقق")}
             </button>
           </div>
         )}
         <p className="auth-switch">
-          {isSignUp ? "Already have an account?" : "New to AI Studio?"}{" "}
+          {isSignUp ? t("Already have an account?", "لديك حساب بالفعل؟") : t("New to AI Studio?", "جديد في AI Studio؟")}{" "}
           <Link href={isSignUp ? "/login" : "/signup"}>
-            {isSignUp ? "Sign in" : "Create an account"}
+            {isSignUp ? t("Sign in", "تسجيل الدخول") : t("Create an account", "إنشاء حساب")}
           </Link>
         </p>
         <p className="auth-privacy">
-          Your apps and records are private to your account. No organizations,
-          roles, or billing.
+          {t(
+            "Your apps and records are private to your account. No organizations, roles, or billing.",
+            "تطبيقاتك وسجلاتك خاصة بحسابك. لا مؤسسات أو أدوار أو فواتير.",
+          )}
         </p>
       </section>
       <footer className="auth-footer">
-        Built by{" "}
+        {t("Built by", "أنشأه")}{" "}
         <a
           href="https://github.com/IbrahimAhmed94i"
           rel="noreferrer"

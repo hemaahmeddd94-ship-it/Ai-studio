@@ -1,39 +1,31 @@
-import Link from "next/link";
+"use client";
+
 import { McpTokenManager } from "@/components/McpTokenManager";
 import { UsageOverview } from "@/components/UsageOverview";
 import { AccountSettings } from "@/components/AccountSettings";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import { localized, useAppPreferences } from "@/components/AppPreferences";
 
 export default function SettingsPage() {
+  const { language } = useAppPreferences();
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
+
   return (
-    <main className="settings-shell">
-      <header className="settings-topbar">
-        <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true">
-            <span /><span /><span /><span />
-          </span>
-          <span>
-            <strong>AI Studio</strong>
-            <small>APP BUILDER</small>
-          </span>
-        </Link>
-        <nav aria-label="Workspace">
-          <Link href="/">Workspace</Link>
-          <Link href="/approvals">Approvals</Link>
-          <span aria-current="page">Settings</span>
-        </nav>
-      </header>
+    <main className="settings-shell" id="main-content" tabIndex={-1}>
+      <WorkspaceHeader current="settings" />
       <div className="settings-content">
         <div className="settings-title">
-          <p className="eyebrow">PERSONAL WORKSPACE</p>
-          <h1>Settings & connections</h1>
-          <p>Manage the tools allowed to connect to your private AI Studio apps.</p>
+          <p className="eyebrow">{t("PERSONAL WORKSPACE", "مساحة العمل الشخصية")}</p>
+          <h1>{t("Settings & connections", "الإعدادات والاتصالات")}</h1>
+          <p>{t("Manage the tools allowed to connect to your private AI Studio apps.", "أدِر الأدوات المسموح لها بالاتصال بتطبيقات AI Studio الخاصة بك.")}</p>
         </div>
         <section className="settings-card">
           <div className="settings-section-heading">
             <span className="settings-icon" aria-hidden="true">$</span>
             <div>
-              <p className="eyebrow">QUOTAS & ESTIMATES</p>
-              <h2>Monthly AI usage</h2>
+              <p className="eyebrow">{t("QUOTAS & ESTIMATES", "الحصص والتقديرات")}</p>
+              <h2>{t("Monthly AI usage", "استخدام الذكاء الاصطناعي شهريًا")}</h2>
             </div>
           </div>
           <UsageOverview />
@@ -42,7 +34,7 @@ export default function SettingsPage() {
         <McpTokenManager />
       </div>
       <footer className="auth-footer">
-        Built by{" "}
+        {t("Built by", "أنشأه")}{" "}
         <a
           href="https://github.com/IbrahimAhmed94i"
           rel="noreferrer"

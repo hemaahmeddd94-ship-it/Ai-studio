@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { authClient } from "@/lib/auth-client";
+import { localized, useAppPreferences } from "@/components/AppPreferences";
 
 type TokenSummary = {
   id: string;
@@ -13,6 +14,7 @@ type TokenSummary = {
 };
 
 export function McpTokenManager() {
+  const { language } = useAppPreferences();
   const { data: session, isPending } = authClient.useSession();
   const userId = session?.user.id;
   const [tokens, setTokens] = useState<TokenSummary[]>([]);
@@ -22,6 +24,11 @@ export function McpTokenManager() {
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const t = useCallback(
+    (english: string, arabic: string) =>
+      localized(language, english, arabic),
+    [language],
+  );
 
   useEffect(() => {
     if (!userId) {
@@ -39,7 +46,7 @@ export function McpTokenManager() {
           error?: string;
         };
         if (!response.ok || !body.tokens) {
-          throw new Error(body.error ?? "MCP tokens could not be loaded.");
+          throw new Error(body.error ?? t("MCP tokens could not be loaded.", "تعذر تحميل رموز MCP."));
         }
         if (!cancelled) {
           setTokens(body.tokens);
@@ -49,7 +56,7 @@ export function McpTokenManager() {
           setError(
             loadError instanceof Error
               ? loadError.message
-              : "MCP tokens could not be loaded.",
+              : t("MCP tokens could not be loaded.", "تعذر تحميل رموز MCP."),
           );
         }
       }
@@ -59,7 +66,7 @@ export function McpTokenManager() {
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [t, userId]);
 
   useEffect(
     () => () => {
@@ -87,18 +94,18 @@ export function McpTokenManager() {
         error?: string;
       };
       if (!response.ok || !body.token) {
-        throw new Error(body.error ?? "An MCP token could not be created.");
+        throw new Error(body.error ?? t("An MCP token could not be created.", "تعذر إنشاء رمز MCP."));
       }
       const { token, ...summary } = body;
       setTokens((current) => [summary, ...current]);
       setRevealedToken(token);
       setName("");
-      setMessage("Copy this token now. It will not be shown again.");
+      setMessage(t("Copy this token now. It will not be shown again.", "انسخ هذا الرمز الآن. لن يظهر مرة أخرى."));
     } catch (createError) {
       setError(
         createError instanceof Error
           ? createError.message
-          : "An MCP token could not be created.",
+          : t("An MCP token could not be created.", "تعذر إنشاء رمز MCP."),
       );
     } finally {
       setPending(false);
@@ -114,7 +121,7 @@ export function McpTokenManager() {
       });
       if (!response.ok) {
         const body = (await response.json()) as { error?: string };
-        throw new Error(body.error ?? "This token could not be revoked.");
+        throw new Error(body.error ?? t("This token could not be revoked.", "تعذر إلغاء هذا الرمز."));
       }
       const revokedAt = new Date().toISOString();
       setTokens((current) =>
@@ -122,12 +129,12 @@ export function McpTokenManager() {
           token.id === tokenId ? { ...token, revokedAt } : token,
         ),
       );
-      setMessage("MCP token revoked.");
+      setMessage(t("MCP token revoked.", "تم إلغاء رمز MCP."));
     } catch (revokeError) {
       setError(
         revokeError instanceof Error
           ? revokeError.message
-          : "This token could not be revoked.",
+          : t("This token could not be revoked.", "تعذر إلغاء هذا الرمز."),
       );
     }
   }
@@ -135,27 +142,30 @@ export function McpTokenManager() {
   async function copyToken() {
     try {
       await navigator.clipboard.writeText(revealedToken);
-      setMessage("Token copied. Keep it private; anyone with it can access your apps.");
+      setMessage(t("Token copied. Keep it private; anyone with it can access your apps.", "تم نسخ الرمز. احتفظ به سرًا؛ فكل من يملكه يستطيع الوصول إلى تطبيقاتك."));
       if (resetTimer.current) {
         clearTimeout(resetTimer.current);
       }
       resetTimer.current = setTimeout(() => setRevealedToken(""), 60_000);
     } catch {
       setMessage(
-        "Clipboard access is unavailable. Copy the token from the field before leaving this page.",
+        t(
+          "Clipboard access is unavailable. Copy the token from the field before leaving this page.",
+          "النسخ إلى الحافظة غير متاح. انسخ الرمز من الحقل قبل مغادرة الصفحة.",
+        ),
       );
     }
   }
 
   if (isPending) {
-    return <div className="demo-state" role="status">Checking your account…</div>;
+    return <div className="demo-state" role="status">{t("Checking your account…", "جارٍ التحقق من حسابك…")}</div>;
   }
   if (!session) {
     return (
       <div className="settings-login">
-        <h2>Sign in to manage MCP access.</h2>
-        <p>Tokens are private credentials for your own apps and records.</p>
-        <Link className="button button-primary" href="/login">Sign in</Link>
+        <h2>{t("Sign in to manage MCP access.", "سجّل الدخول لإدارة وصول MCP.")}</h2>
+        <p>{t("Tokens are private credentials for your own apps and records.", "الرموز بيانات اعتماد خاصة بتطبيقاتك وسجلاتك.")}</p>
+        <Link className="button button-primary" href="/login">{t("Sign in", "تسجيل الدخول")}</Link>
       </div>
     );
   }
@@ -166,27 +176,28 @@ export function McpTokenManager() {
         <div className="settings-section-heading">
           <span className="settings-icon" aria-hidden="true">⌘</span>
           <div>
-            <p className="eyebrow">MODEL CONTEXT PROTOCOL</p>
-            <h2>Connect your private workspace.</h2>
+            <p className="eyebrow">{t("MODEL CONTEXT PROTOCOL", "بروتوكول سياق النموذج")}</p>
+            <h2>{t("Connect your private workspace.", "اربط مساحة عملك الخاصة.")}</h2>
           </div>
         </div>
         <p className="settings-intro">
-          MCP clients can read your app specifications and records and suggest
-          new records. Suggested writes stay pending until you approve them in
-          AI Studio.
+          {t(
+            "MCP clients can read your app specifications and records and suggest new records. Suggested writes stay pending until you approve them in AI Studio.",
+            "يمكن لعملاء MCP قراءة مواصفات تطبيقاتك وسجلاتك واقتراح سجلات جديدة. تبقى الكتابات المقترحة معلقة حتى توافق عليها في AI Studio.",
+          )}
         </p>
         <div className="settings-scope">
-          <strong>This token can</strong>
+          <strong>{t("This token can", "يمكن لهذا الرمز")}</strong>
           <ul>
-            <li>List apps in your account and read their validated AppSpecs.</li>
-            <li>Read your saved records and pending approvals.</li>
-            <li>Propose a validated record that requires human approval.</li>
+            <li>{t("List apps in your account and read their validated AppSpecs.", "عرض تطبيقات حسابك وقراءة مواصفاتها المعتمدة.")}</li>
+            <li>{t("Read your saved records and pending approvals.", "قراءة سجلاتك المحفوظة والموافقات المعلقة.")}</li>
+            <li>{t("Propose a validated record that requires human approval.", "اقتراح سجل معتمد يتطلب موافقة بشرية.")}</li>
           </ul>
-          <span>It cannot directly create, update, or delete records.</span>
+          <span>{t("It cannot directly create, update, or delete records.", "لا يمكنه إنشاء السجلات أو تحديثها أو حذفها مباشرة.")}</span>
         </div>
 
         <form className="token-create-form" onSubmit={createToken}>
-          <label className="field-label" htmlFor="token-name">Token name</label>
+          <label className="field-label" htmlFor="token-name">{t("Token name", "اسم الرمز")}</label>
           <div className="token-create-row">
             <input
               className="field-input"
@@ -194,7 +205,7 @@ export function McpTokenManager() {
               maxLength={48}
               minLength={2}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Claude Desktop"
+              placeholder={t("Claude Desktop", "عميل MCP")}
               required
               value={name}
             />
@@ -202,7 +213,7 @@ export function McpTokenManager() {
               className="button button-primary"
               disabled={pending || name.trim().length < 2}
             >
-              {pending ? "Creating…" : "Create token"}
+              {pending ? t("Creating…", "جارٍ الإنشاء…") : t("Create token", "إنشاء رمز")}
             </button>
           </div>
         </form>
@@ -210,7 +221,7 @@ export function McpTokenManager() {
         {revealedToken && (
           <div className="token-reveal">
             <label className="field-label" htmlFor="new-token">
-              One-time token · copy it now
+              {t("One-time token · copy it now", "رمز لمرة واحدة · انسخه الآن")}
             </label>
             <div className="token-create-row">
               <input
@@ -225,7 +236,7 @@ export function McpTokenManager() {
                 onClick={() => void copyToken()}
                 type="button"
               >
-                Copy token
+                {t("Copy token", "نسخ الرمز")}
               </button>
             </div>
             <pre>
@@ -250,19 +261,21 @@ export function McpTokenManager() {
         <div className="settings-section-heading">
           <span className="settings-icon" aria-hidden="true">◉</span>
           <div>
-            <p className="eyebrow">CREDENTIALS</p>
-            <h2>Your MCP tokens.</h2>
+            <p className="eyebrow">{t("CREDENTIALS", "بيانات الاعتماد")}</p>
+            <h2>{t("Your MCP tokens.", "رموز MCP الخاصة بك.")}</h2>
           </div>
         </div>
         <p className="settings-intro">
-          Tokens are shown once, stored as a one-way hash, and can be revoked at
-          any time. You can create up to five.
+          {t(
+            "Tokens are shown once, stored as a one-way hash, and can be revoked at any time. You can create up to five.",
+            "تظهر الرموز مرة واحدة وتُخزن كقيمة أحادية الاتجاه ويمكن إلغاؤها في أي وقت. يمكنك إنشاء خمسة كحد أقصى.",
+          )}
         </p>
         {tokens.length === 0 ? (
           <div className="documents-empty">
             <span aria-hidden="true">⌘</span>
-            <p>No MCP tokens yet.</p>
-            <small>Create a scoped credential for an MCP client.</small>
+            <p>{t("No MCP tokens yet.", "لا توجد رموز MCP بعد.")}</p>
+            <small>{t("Create a scoped credential for an MCP client.", "أنشئ بيانات اعتماد محددة النطاق لعميل MCP.")}</small>
           </div>
         ) : (
           <ul className="token-list">
@@ -273,10 +286,10 @@ export function McpTokenManager() {
                   <strong>{token.name}</strong>
                   <small>
                     {token.revokedAt
-                      ? `Revoked ${new Date(token.revokedAt).toLocaleDateString()}`
+                      ? `${t("Revoked", "أُلغي")} ${new Date(token.revokedAt).toLocaleDateString(language === "ar" ? "ar" : "en")}`
                       : token.lastUsedAt
-                        ? `Last used ${new Date(token.lastUsedAt).toLocaleDateString()}`
-                        : `Created ${new Date(token.createdAt).toLocaleDateString()}`}
+                        ? `${t("Last used", "آخر استخدام")} ${new Date(token.lastUsedAt).toLocaleDateString(language === "ar" ? "ar" : "en")}`
+                        : `${t("Created", "تاريخ الإنشاء")} ${new Date(token.createdAt).toLocaleDateString(language === "ar" ? "ar" : "en")}`}
                   </small>
                 </span>
                 {!token.revokedAt && (
@@ -285,7 +298,7 @@ export function McpTokenManager() {
                     onClick={() => void revokeToken(token.id)}
                     type="button"
                   >
-                    Revoke
+                    {t("Revoke", "إلغاء")}
                   </button>
                 )}
               </li>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { localized, useAppPreferences } from "@/components/AppPreferences";
 
 type DocumentItem = {
   id: string;
@@ -12,11 +13,14 @@ type DocumentItem = {
 };
 
 export function ProjectDocuments({ projectId }: { projectId: string }) {
+  const { language } = useAppPreferences();
   const inputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<DocumentItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,7 +67,7 @@ export function ProjectDocuments({ projectId }: { projectId: string }) {
       return;
     }
     if (file.size > 60_000) {
-      setError("Choose a text file smaller than 60 KB.");
+      setError(t("Choose a text file smaller than 60 KB.", "اختر ملفًا نصيًا أصغر من ٦٠ كيلوبايت."));
       return;
     }
 
@@ -89,16 +93,16 @@ export function ProjectDocuments({ projectId }: { projectId: string }) {
         ]);
       }
       if (!response.ok || !body.document) {
-        throw new Error(body.error ?? "The document could not be indexed.");
+        throw new Error(body.error ?? t("The document could not be indexed.", "تعذرت فهرسة المستند."));
       }
-      setMessage(
-        `${body.document.filename} indexed in ${body.document.chunkCount} source passages.`,
-      );
+      setMessage(language === "ar"
+        ? `تمت فهرسة ${body.document.filename} في ${body.document.chunkCount} مقاطع مصدرية.`
+        : `${body.document.filename} indexed in ${body.document.chunkCount} source passages.`);
     } catch (uploadError) {
       setError(
         uploadError instanceof Error
           ? uploadError.message
-          : "The document could not be indexed.",
+          : t("The document could not be indexed.", "تعذرت فهرسة المستند."),
       );
     } finally {
       setBusy(false);
@@ -117,12 +121,12 @@ export function ProjectDocuments({ projectId }: { projectId: string }) {
         throw new Error(body.error ?? "The document could not be removed.");
       }
       setItems((current) => current.filter((item) => item.id !== documentId));
-      setMessage("Document and its indexed passages removed.");
+      setMessage(t("Document and its indexed passages removed.", "تمت إزالة المستند ومقاطعه المفهرسة."));
     } catch (removeError) {
       setError(
         removeError instanceof Error
           ? removeError.message
-          : "The document could not be removed.",
+          : t("The document could not be removed.", "تعذرت إزالة المستند."),
       );
     }
   }
@@ -152,11 +156,11 @@ export function ProjectDocuments({ projectId }: { projectId: string }) {
         );
       }
       if (!response.ok || !body.document) {
-        throw new Error(body.error ?? "The document could not be re-indexed.");
+        throw new Error(body.error ?? t("The document could not be re-indexed.", "تعذرت إعادة فهرسة المستند."));
       }
-      setMessage(
-        `${body.document.filename} indexed in ${body.document.chunkCount} source passages.`,
-      );
+      setMessage(language === "ar"
+        ? `تمت فهرسة ${body.document.filename} في ${body.document.chunkCount} مقاطع مصدرية.`
+        : `${body.document.filename} indexed in ${body.document.chunkCount} source passages.`);
     } catch (retryError) {
       setItems((current) =>
         current.map((item) =>
@@ -168,7 +172,7 @@ export function ProjectDocuments({ projectId }: { projectId: string }) {
       setError(
         retryError instanceof Error
           ? retryError.message
-          : "The document could not be re-indexed.",
+          : t("The document could not be re-indexed.", "تعذرت إعادة فهرسة المستند."),
       );
     }
   }
@@ -177,11 +181,13 @@ export function ProjectDocuments({ projectId }: { projectId: string }) {
     <section className="documents-panel" aria-labelledby="documents-heading">
       <div className="documents-heading">
         <div>
-          <p className="eyebrow">PRIVATE KNOWLEDGE BASE</p>
-          <h2 id="documents-heading">Give your assistant source material.</h2>
+          <p className="eyebrow">{t("PRIVATE KNOWLEDGE BASE", "قاعدة المعرفة الخاصة")}</p>
+            <h2 id="documents-heading">{t("Give your assistant source material.", "زوّد مساعدك بالمصادر.")}</h2>
           <p>
-            Add up to six plain-text or Markdown files. Answers cite the exact
-            indexed passage they use.
+              {t(
+                "Add up to six plain-text or Markdown files. Answers cite the exact indexed passage they use.",
+                "أضف حتى ستة ملفات نصية أو Markdown. تستشهد الإجابات بالمقطع المفهرس الذي استندت إليه.",
+              )}
           </p>
         </div>
         <button
@@ -190,7 +196,7 @@ export function ProjectDocuments({ projectId }: { projectId: string }) {
           onClick={() => inputRef.current?.click()}
           type="button"
         >
-          {busy ? "Indexing…" : "Add a document"}
+          {busy ? t("Indexing…", "جارٍ الفهرسة…") : t("Add a document", "إضافة مستند")}
           {!busy && <span aria-hidden="true">+</span>}
         </button>
       </div>
@@ -210,12 +216,12 @@ export function ProjectDocuments({ projectId }: { projectId: string }) {
                 <strong>{item.filename}</strong>
                 <small>
                   {item.status === "ready"
-                    ? `${item.chunkCount} cited passages`
+                    ? `${item.chunkCount} ${t("cited passages", "مقاطع للاستشهاد")}`
                     : item.status === "processing"
-                      ? "Indexing"
+                      ? t("Indexing", "جارٍ الفهرسة")
                       : item.canRetry === false
-                        ? "Indexing failed · remove and upload again"
-                        : "Indexing failed · retry or remove"}
+                        ? t("Indexing failed · remove and upload again", "فشلت الفهرسة · أزل الملف وأعد رفعه")
+                        : t("Indexing failed · retry or remove", "فشلت الفهرسة · أعد المحاولة أو أزل الملف")}
                 </small>
               </span>
               {item.status === "failed" && item.canRetry !== false && (
@@ -224,17 +230,17 @@ export function ProjectDocuments({ projectId }: { projectId: string }) {
                   onClick={() => void retry(item.id)}
                   type="button"
                 >
-                  Retry
+                  {t("Retry", "إعادة المحاولة")}
                 </button>
               )}
               <button
-                aria-label={`Remove ${item.filename}`}
+                aria-label={`${t("Remove", "إزالة")} ${item.filename}`}
                 className="document-remove"
                 disabled={item.status === "processing"}
                 onClick={() => void remove(item.id)}
                 type="button"
               >
-                Remove
+                {t("Remove", "إزالة")}
               </button>
             </li>
           ))}
@@ -242,8 +248,8 @@ export function ProjectDocuments({ projectId }: { projectId: string }) {
       ) : (
         <div className="documents-empty">
           <span aria-hidden="true">▧</span>
-          <p>No source documents yet.</p>
-          <small>The assistant will clearly say when it has no evidence.</small>
+          <p>{t("No source documents yet.", "لا توجد مستندات مصدر بعد.")}</p>
+          <small>{t("The assistant will clearly say when it has no evidence.", "سيخبرك المساعد بوضوح عندما لا تتوفر لديه أدلة.")}</small>
         </div>
       )}
       {message && <p className="document-message" role="status">{message}</p>}

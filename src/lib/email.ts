@@ -1,4 +1,5 @@
 import { reportOperationalError } from "@/lib/operational";
+import { writeFileSync } from "node:fs";
 
 export async function sendTransactionalEmail(input: {
   to: string;
@@ -10,6 +11,14 @@ export async function sendTransactionalEmail(input: {
   const from = process.env.EMAIL_FROM;
   if (!apiKey || !from) {
     if (process.env.NODE_ENV === "development" && input.developmentLink) {
+      const verificationFile = process.env.E2E_VERIFICATION_FILE;
+      if (verificationFile) {
+        writeFileSync(verificationFile, input.developmentLink, {
+          encoding: "utf8",
+          mode: 0o600,
+        });
+        return;
+      }
       console.info("Development-only email link:", input.developmentLink);
       return;
     }

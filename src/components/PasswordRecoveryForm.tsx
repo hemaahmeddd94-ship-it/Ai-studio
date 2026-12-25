@@ -4,14 +4,23 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { authClient } from "@/lib/auth-client";
+import { BrandMark } from "@/components/BrandMark";
+import {
+  localized,
+  PreferenceControls,
+  useAppPreferences,
+} from "@/components/AppPreferences";
 
 export function PasswordRecoveryForm() {
+  const { language } = useAppPreferences();
   const searchParams = useSearchParams();
   const token = searchParams.get("token") ?? undefined;
   const invalidLink = searchParams.get("error") === "INVALID_TOKEN";
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [pending, setPending] = useState(false);
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -28,9 +37,14 @@ export function PasswordRecoveryForm() {
           token,
         });
         if (result.error) {
-          throw new Error(result.error.message ?? "The password could not be reset.");
+          throw new Error(
+            result.error.message ??
+              t("The password could not be reset.", "تعذرت إعادة تعيين كلمة المرور."),
+          );
         }
-        setSuccess("Your password has been reset. You can now sign in.");
+        setSuccess(
+          t("Your password has been reset. You can now sign in.", "تمت إعادة تعيين كلمة المرور. يمكنك تسجيل الدخول الآن."),
+        );
       } else {
         const email = String(values.get("email") ?? "").trim();
         const result = await authClient.requestPasswordReset({
@@ -38,15 +52,23 @@ export function PasswordRecoveryForm() {
           redirectTo: `${window.location.origin}/forgot-password`,
         });
         if (result.error) {
-          throw new Error(result.error.message ?? "A reset email could not be sent.");
+          throw new Error(
+            result.error.message ??
+              t("A reset email could not be sent.", "تعذر إرسال رسالة إعادة التعيين."),
+          );
         }
-        setSuccess("If an account exists for that address, a reset link has been sent.");
+        setSuccess(
+          t(
+            "If an account exists for that address, a reset link has been sent.",
+            "إذا كان هناك حساب بهذا العنوان، فسيُرسل رابط إعادة التعيين.",
+          ),
+        );
       }
     } catch (requestError) {
       setError(
         requestError instanceof Error
           ? requestError.message
-          : "The account request could not be completed.",
+          : t("The account request could not be completed.", "تعذر إكمال طلب الحساب."),
       );
     } finally {
       setPending(false);
@@ -54,31 +76,32 @@ export function PasswordRecoveryForm() {
   }
 
   return (
-    <main className="auth-shell">
-      <Link className="brand auth-brand" href="/">
-        <span className="brand-mark" aria-hidden="true">
-          <span /><span /><span /><span />
-        </span>
-        <span>
-          <strong>AI Studio</strong>
-          <small>APP BUILDER</small>
-        </span>
-      </Link>
+    <main className="auth-shell" id="main-content" tabIndex={-1}>
+      <header className="page-brand-row">
+        <Link className="brand auth-brand" href="/">
+          <BrandMark />
+          <span>
+            <strong>AI Studio</strong>
+            <small>{t("APP BUILDER", "منشئ التطبيقات")}</small>
+          </span>
+        </Link>
+        <PreferenceControls />
+      </header>
       <section className="auth-card">
         <Link className="auth-back" href="/login">
-          <span aria-hidden="true">←</span> Back to sign in
+          <span aria-hidden="true">←</span> {t("Back to sign in", "العودة لتسجيل الدخول")}
         </Link>
-        <p className="eyebrow">ACCOUNT RECOVERY</p>
-        <h1>{token ? "Choose a new password." : "Reset your password."}</h1>
+        <p className="eyebrow">{t("ACCOUNT RECOVERY", "استعادة الحساب")}</p>
+        <h1>{token ? t("Choose a new password.", "اختر كلمة مرور جديدة.") : t("Reset your password.", "إعادة تعيين كلمة المرور.")}</h1>
         {invalidLink && (
           <p className="auth-error" role="alert">
-            This reset link is invalid or expired. Request a new one below.
+            {t("This reset link is invalid or expired. Request a new one below.", "رابط إعادة التعيين غير صالح أو منتهي الصلاحية. اطلب رابطًا جديدًا أدناه.")}
           </p>
         )}
         <form className="auth-form" onSubmit={submit}>
           {token ? (
             <label className="field-label">
-              <span>New password</span>
+              <span>{t("New password", "كلمة المرور الجديدة")}</span>
               <input
                 autoComplete="new-password"
                 className="field-input"
@@ -91,7 +114,7 @@ export function PasswordRecoveryForm() {
             </label>
           ) : (
             <label className="field-label">
-              <span>Email address</span>
+              <span>{t("Email address", "البريد الإلكتروني")}</span>
               <input
                 autoComplete="email"
                 className="field-input"
@@ -105,11 +128,15 @@ export function PasswordRecoveryForm() {
           {error && <p className="auth-error" role="alert">{error}</p>}
           {success && <p className="auth-success" role="status">{success}</p>}
           <button className="button button-primary auth-submit" disabled={pending}>
-            {pending ? "One moment…" : token ? "Reset password" : "Send reset link"}
+            {pending
+              ? t("One moment…", "لحظة من فضلك…")
+              : token
+                ? t("Reset password", "إعادة تعيين كلمة المرور")
+                : t("Send reset link", "إرسال رابط إعادة التعيين")}
           </button>
         </form>
         <p className="auth-switch">
-          <Link href="/login">Return to sign in</Link>
+          <Link href="/login">{t("Return to sign in", "العودة لتسجيل الدخول")}</Link>
         </p>
       </section>
     </main>

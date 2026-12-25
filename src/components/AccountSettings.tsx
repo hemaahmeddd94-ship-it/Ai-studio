@@ -3,12 +3,16 @@
 import Link from "next/link";
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { localized, useAppPreferences } from "@/components/AppPreferences";
 
 export function AccountSettings() {
+  const { language } = useAppPreferences();
   const { data: session } = authClient.useSession();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
 
   async function resendVerification() {
     if (!session?.user.email) {
@@ -25,12 +29,12 @@ export function AccountSettings() {
       if (result.error) {
         throw new Error(result.error.message ?? "A verification email could not be sent.");
       }
-      setMessage("A new verification link has been sent.");
+      setMessage(t("A new verification link has been sent.", "تم إرسال رابط تحقق جديد."));
     } catch (requestError) {
       setError(
         requestError instanceof Error
           ? requestError.message
-          : "A verification email could not be sent.",
+          : t("A verification email could not be sent.", "تعذر إرسال رسالة التحقق."),
       );
     } finally {
       setPending(false);
@@ -40,7 +44,10 @@ export function AccountSettings() {
   async function requestDeletion() {
     if (
       !window.confirm(
-        "Request permanent deletion of your account, apps, records, documents, tokens, and usage history?",
+        t(
+          "Request permanent deletion of your account, apps, records, documents, tokens, and usage history?",
+          "هل تريد طلب الحذف النهائي لحسابك وتطبيقاتك وسجلاتك ومستنداتك ورموزك وسجل الاستخدام؟",
+        ),
       )
     ) {
       return;
@@ -55,12 +62,12 @@ export function AccountSettings() {
       if (result.error) {
         throw new Error(result.error.message ?? "The deletion request could not be sent.");
       }
-      setMessage("Check your email to confirm permanent account and data deletion.");
+      setMessage(t("Check your email to confirm permanent account and data deletion.", "تحقق من بريدك الإلكتروني لتأكيد الحذف النهائي للحساب والبيانات."));
     } catch (requestError) {
       setError(
         requestError instanceof Error
           ? requestError.message
-          : "The deletion request could not be sent.",
+          : t("The deletion request could not be sent.", "تعذر إرسال طلب الحذف."),
       );
     } finally {
       setPending(false);
@@ -70,8 +77,8 @@ export function AccountSettings() {
   if (!session) {
     return (
       <section className="settings-card">
-        <p>Sign in to manage your account.</p>
-        <Link className="button button-primary" href="/login">Sign in</Link>
+        <p>{t("Sign in to manage your account.", "سجّل الدخول لإدارة حسابك.")}</p>
+        <Link className="button button-primary" href="/login">{t("Sign in", "تسجيل الدخول")}</Link>
       </section>
     );
   }
@@ -81,14 +88,14 @@ export function AccountSettings() {
       <div className="settings-section-heading">
         <span className="settings-icon" aria-hidden="true">@</span>
         <div>
-          <p className="eyebrow">ACCOUNT SECURITY</p>
-          <h2 id="account-heading">Email and account</h2>
+          <p className="eyebrow">{t("ACCOUNT SECURITY", "أمان الحساب")}</p>
+          <h2 id="account-heading">{t("Email and account", "البريد الإلكتروني والحساب")}</h2>
         </div>
       </div>
-      <p>{session.user.email}</p>
+      <p className="account-email" dir="ltr">{session.user.email}</p>
       <p>
-        Email status:{" "}
-        <strong>{session.user.emailVerified ? "Verified" : "Not verified"}</strong>
+        {t("Email status:", "حالة البريد الإلكتروني:")}{" "}
+        <strong>{session.user.emailVerified ? t("Verified", "تم التحقق") : t("Not verified", "لم يتم التحقق")}</strong>
       </p>
       {!session.user.emailVerified && (
         <button
@@ -97,15 +104,17 @@ export function AccountSettings() {
           onClick={() => void resendVerification()}
           type="button"
         >
-          Resend verification email
+          {t("Resend verification email", "إعادة إرسال رسالة التحقق")}
         </button>
       )}
-      <Link href="/forgot-password">Reset password</Link>
+      <Link href="/forgot-password">{t("Reset password", "إعادة تعيين كلمة المرور")}</Link>
       <div>
-        <h3>Delete account and data</h3>
+        <h3>{t("Delete account and data", "حذف الحساب والبيانات")}</h3>
         <p>
-          This permanently removes your apps, records, documents, MCP tokens, and
-          usage history after you confirm the email request.
+          {t(
+            "This permanently removes your apps, records, documents, MCP tokens, and usage history after you confirm the email request.",
+            "سيؤدي ذلك نهائيًا إلى حذف تطبيقاتك وسجلاتك ومستنداتك ورموز MCP وسجل الاستخدام بعد تأكيد طلب البريد الإلكتروني.",
+          )}
         </p>
         <button
           className="button button-outline"
@@ -113,7 +122,7 @@ export function AccountSettings() {
           onClick={() => void requestDeletion()}
           type="button"
         >
-          {pending ? "Please wait…" : "Request account deletion"}
+          {pending ? t("Please wait…", "يرجى الانتظار…") : t("Request account deletion", "طلب حذف الحساب")}
         </button>
       </div>
       {message && <p className="auth-success" role="status">{message}</p>}

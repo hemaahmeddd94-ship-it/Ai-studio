@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { localized, useAppPreferences } from "@/components/AppPreferences";
 
 type UsageData = {
   limit: number;
@@ -16,8 +17,11 @@ type UsageData = {
 };
 
 export function UsageOverview() {
+  const { language } = useAppPreferences();
   const [usage, setUsage] = useState<UsageData | null>(null);
   const [error, setError] = useState("");
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
 
   useEffect(() => {
     let cancelled = false;
@@ -53,7 +57,7 @@ export function UsageOverview() {
     return <p className="form-error" role="alert">{error}</p>;
   }
   if (!usage) {
-    return <p className="settings-intro" role="status">Loading monthly usage…</p>;
+    return <p className="settings-intro" role="status">{t("Loading monthly usage…", "جارٍ تحميل الاستخدام الشهري…")}</p>;
   }
 
   const percentage = Math.min(
@@ -65,36 +69,46 @@ export function UsageOverview() {
     <div className="usage-overview">
       <div className="usage-metrics">
         <div>
-          <span>AI requests this month</span>
+          <span>{t("AI requests this month", "طلبات الذكاء الاصطناعي هذا الشهر")}</span>
           <strong>{usage.requests} <small>/ {usage.limit}</small></strong>
         </div>
         <div>
-          <span>Estimated model cost</span>
+          <span>{t("Estimated model cost", "التكلفة التقديرية للنموذج")}</span>
           <strong>${Number(usage.estimatedCostUsd).toFixed(4)}</strong>
         </div>
       </div>
       <div
-        aria-label={`${usage.requests} of ${usage.limit} monthly requests used`}
+        aria-label={
+          language === "ar"
+            ? `تم استخدام ${usage.requests} من ${usage.limit} طلبًا شهريًا`
+            : `${usage.requests} of ${usage.limit} monthly requests used`
+        }
         className="usage-progress"
         role="img"
       >
         <span style={{ width: `${percentage}%` }} />
       </div>
       <p>
-        Costs use your configured token rates and are estimates, not provider
-        invoices.
+        {t(
+          "Costs use your configured token rates and are estimates, not provider invoices.",
+          "تعتمد التكاليف على أسعار الرموز المضبوطة وهي تقديرات وليست فواتير من المزوّد.",
+        )}
       </p>
       {usage.recent.length > 0 && (
         <ul className="usage-history">
           {usage.recent.map((event) => (
             <li key={event.id}>
               <span className={`usage-status ${event.status}`}>
-                {event.status === "completed" ? "Completed" : "Failed"}
+                {event.status === "completed"
+                  ? t("Completed", "مكتمل")
+                  : t("Failed", "فشل")}
               </span>
               <span className="usage-model">{event.model}</span>
               <strong>${Number(event.estimatedCostUsd).toFixed(4)}</strong>
               <time dateTime={event.createdAt}>
-                {new Date(event.createdAt).toLocaleDateString()}
+                {                new Date(event.createdAt).toLocaleDateString(
+                  language === "ar" ? "ar" : "en",
+                )}
               </time>
             </li>
           ))}

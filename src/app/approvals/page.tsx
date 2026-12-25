@@ -1,38 +1,32 @@
-import Link from "next/link";
+"use client";
+
 import { ApprovalsInbox } from "@/components/ApprovalsInbox";
+import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import { localized, useAppPreferences } from "@/components/AppPreferences";
 
 export default function ApprovalsPage() {
+  const { language } = useAppPreferences();
+  const t = (english: string, arabic: string) =>
+    localized(language, english, arabic);
+
   return (
-    <main className="settings-shell">
-      <header className="settings-topbar">
-        <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true">
-            <span /><span /><span /><span />
-          </span>
-          <span>
-            <strong>AI Studio</strong>
-            <small>APP BUILDER</small>
-          </span>
-        </Link>
-        <nav aria-label="Workspace">
-          <Link href="/">Workspace</Link>
-          <span aria-current="page">Approvals</span>
-          <Link href="/settings">Settings</Link>
-        </nav>
-      </header>
+    <main className="settings-shell" id="main-content" tabIndex={-1}>
+      <WorkspaceHeader current="approvals" />
       <div className="settings-content">
         <div className="settings-title">
-          <p className="eyebrow">HUMAN IN THE LOOP</p>
-          <h1>Your approval inbox</h1>
+          <p className="eyebrow">{t("HUMAN IN THE LOOP", "مراجعة بشرية")}</p>
+          <h1>{t("Your approval inbox", "صندوق الموافقات")}</h1>
           <p>
-            An external agent may propose changes. Nothing gets written until
-            you approve it here.
+            {t(
+              "An external agent may propose changes. Nothing gets written until you approve it here.",
+              "قد يقترح وكيل خارجي تغييرات. لن يُحفظ أي شيء حتى توافق عليه هنا.",
+            )}
           </p>
         </div>
         <ApprovalsInbox />
       </div>
       <footer className="auth-footer">
-        Built by{" "}
+        {t("Built by", "أنشأه")}{" "}
         <a
           href="https://github.com/IbrahimAhmed94i"
           rel="noreferrer"
