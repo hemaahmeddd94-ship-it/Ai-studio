@@ -480,7 +480,7 @@ export function StudioWorkspace() {
   }
 
   return (
-    <main className="studio-shell">
+    <main className="studio-shell" translate="no">
       <aside className="sidebar">
         <Link className="brand" href="/" aria-label="AI Studio home">
           <BrandMark />
